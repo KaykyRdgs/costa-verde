@@ -111,7 +111,7 @@ async function boot(): Promise<void> {
       console.warn('GTA-7: Babylon.js indisponível; mantendo renderizador Three.js.', error)
     }
   }
-  const playerAsset = await assets.gltf(new URL('../assets/models/gta7-player-q-basechars-superhero-male-fullbody.glb', import.meta.url).href).then(gltf => gltf.scene).catch(error => {
+  const playerAsset = await assets.gltf(new URL('../assets/models/gta7-protagonist-rio-image-rigged.glb', import.meta.url).href).then(gltf => gltf.scene).catch(error => {
     console.warn('GTA-7: personagem GLB indisponível; usando modelo procedural.', error)
     return undefined
   })

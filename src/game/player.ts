@@ -34,6 +34,7 @@ export class Player {
   private readonly controller: RAPIER.KinematicCharacterController
   private readonly shadow: THREE.Mesh
   private readonly importedModel?: THREE.Object3D
+  private readonly importedBones: Array<{ bone: THREE.Bone; base: THREE.Euler }> = []
   private readonly limbs: { legL: THREE.Group; legR: THREE.Group; armL: THREE.Group; armR: THREE.Group; torso: THREE.Group; head: THREE.Group }
   private coyote = 0
   private jumpBuffer = 0
@@ -70,6 +71,7 @@ export class Player {
           object.castShadow = true
           object.receiveShadow = true
         }
+        if (object instanceof THREE.Bone) this.importedBones.push({ bone: object, base: object.rotation.clone() })
       })
       this.importedModel = imported
       this.importedModel.rotation.y = this.facing
@@ -201,17 +203,30 @@ export class Player {
   /** Visual-only animation; call once per rendered frame after `physics.sync()`. */
   animate(frameSeconds: number, time: number, moving: boolean): void {
     const speed = Math.hypot(this.velocity.x, this.velocity.z)
+    const stride = Math.min(1, speed / 7)
+    if (this.grounded && speed > 0.4) this.runCycle += frameSeconds * (6 + speed * 0.9)
+    const swing = Math.sin(this.runCycle) * stride * 0.75
     this.model.rotation.y = this.facing
     if (this.importedModel) {
       this.importedModel.rotation.y = this.facing
       this.importedModel.visible = this.invulnerable <= 0 || Math.floor(time * 20) % 2 === 0
+      const pose = (fragment: string, x: number, z = 0): void => {
+        for (const item of this.importedBones) {
+          if (!item.bone.name.toLowerCase().includes(fragment)) continue
+          item.bone.rotation.x = item.base.x + x
+          item.bone.rotation.z = item.base.z + z
+        }
+      }
+      pose('thigh', -swing)
+      pose('upperleg', -swing)
+      pose('calf', swing * .65)
+      pose('upperarm', this.aimBlend > .5 ? -1.15 : swing * .5)
+      pose('forearm', this.aimBlend > .5 ? -.25 : -swing * .3)
+      pose('spine', this.aimBlend > .5 ? -.08 : 0)
+      if (!this.grounded) pose('thigh', -.35)
     }
     this.aimBlend = THREE.MathUtils.damp(this.aimBlend, moving && speed > 3 ? 0.25 : this.aimBlend > 0.5 ? 0.25 : 0, 10, frameSeconds)
     this.recoil = Math.max(0, this.recoil - frameSeconds * 6)
-
-    const stride = Math.min(1, speed / 7)
-    if (this.grounded && speed > 0.4) this.runCycle += frameSeconds * (6 + speed * 0.9)
-    const swing = Math.sin(this.runCycle) * stride * 0.75
     const { legL, legR, armL, armR, torso, head } = this.limbs
 
     legL.rotation.x = swing
