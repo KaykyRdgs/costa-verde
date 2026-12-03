@@ -1,64 +1,67 @@
 import * as THREE from 'three'
 import { RAPIER, type Physics } from '../engine/physics'
 import { CONFIG } from './config'
-import { tuning } from './tuning'
-import type { MovingPlatform } from './world'
 
-export type PlayerIntent = { moveX: number; moveY: number; sprint: boolean; jumpPressed: boolean; jumpHeld: boolean; dashPressed: boolean }
-export type PlayerEvent = { type: 'jump' } | { type: 'land'; impact: number } | { type: 'dash' }
+export type PlayerIntent = {
+  moveX: number
+  moveY: number
+  sprint: boolean
+  jumpPressed: boolean
+  jumpHeld: boolean
+  aim: boolean
+}
+export type PlayerEvent = { type: 'jump' } | { type: 'land'; impact: number } | { type: 'step' }
 
 const P = CONFIG.player
 const UP = new THREE.Vector3(0, 1, 0)
 
 /**
- * Third-person character on Rapier's KinematicCharacterController: the controller resolves
- * collisions, slopes, steps and ground snapping; this class owns the "game feel" (acceleration,
- * coyote time, jump buffering, variable jump height, dash, moving-platform carry).
+ * Third-person character on Rapier's KinematicCharacterController. Owns game feel (acceleration,
+ * coyote time, jump buffering, variable height) and a procedural low-poly body that animates
+ * walk/run/aim/shoot without a skeleton.
  */
 export class Player {
   readonly root = new THREE.Group()
   readonly body: RAPIER.RigidBody
   readonly collider: RAPIER.Collider
   readonly velocity = new THREE.Vector3()
+  readonly model = new THREE.Group()
   grounded = false
-  facing = 0
+  facing = Math.PI
+  health = P.maxHealth
+  aimBlend = 0
+  recoil = 0
   private readonly controller: RAPIER.KinematicCharacterController
-  private readonly model = new THREE.Group()
-  private readonly eyes: THREE.Mesh
   private readonly shadow: THREE.Mesh
+  private readonly limbs: { legL: THREE.Group; legR: THREE.Group; armL: THREE.Group; armR: THREE.Group; torso: THREE.Group; head: THREE.Group }
   private coyote = 0
   private jumpBuffer = 0
   private jumping = false
-  private dashTime = 0
-  private dashCooldown = 0
-  private squash = 0
   private runCycle = 0
-  private platform?: MovingPlatform
-  /** Last position where the player stood on solid, static ground (respawn point after a fall). */
-  readonly safe = new THREE.Vector3()
-  private safeTimer = 0
+  private stepTimer = 0
+  private sinceHurt = 99
+  private invulnerable = 0
 
-  constructor(private readonly physics: Physics, spawn: THREE.Vector3, private readonly movers: MovingPlatform[]) {
+  constructor(private readonly physics: Physics, spawn: THREE.Vector3) {
     const world = physics.world
     this.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, spawn.y, spawn.z))
     this.collider = world.createCollider(RAPIER.ColliderDesc.capsule(P.halfHeight, P.radius).setFriction(0), this.body)
     this.controller = world.createCharacterController(0.02)
-    this.controller.enableAutostep(0.4, 0.25, false)
+    this.controller.enableAutostep(0.42, 0.25, false)
     this.controller.enableSnapToGround(0.35)
-    this.controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(50))
-    this.controller.setMinSlopeSlideAngle(THREE.MathUtils.degToRad(35))
+    this.controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(52))
+    this.controller.setMinSlopeSlideAngle(THREE.MathUtils.degToRad(38))
     this.controller.setApplyImpulsesToDynamicBodies(true)
-    this.safe.copy(spawn)
 
     this.root.position.copy(spawn)
-    this.eyes = this.buildModel()
-    this.model.rotation.order = 'YXZ'
+    this.limbs = buildBody(this.model)
+    this.model.position.y = -(P.halfHeight + P.radius)
     this.root.add(this.model)
     physics.bind(this.body, this.root)
 
     this.shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(P.radius * 1.25, 24),
-      new THREE.MeshBasicMaterial({ color: '#1d1a2a', transparent: true, opacity: 0.35, depthWrite: false }),
+      new THREE.CircleGeometry(P.radius * 1.6, 20),
+      new THREE.MeshBasicMaterial({ color: '#120b1a', transparent: true, opacity: 0.42, depthWrite: false }),
     )
     this.shadow.rotation.x = -Math.PI / 2
     this.shadow.renderOrder = 1
@@ -73,201 +76,226 @@ export class Player {
     return new THREE.Vector3(t.x, t.y, t.z)
   }
 
-  get dashing(): boolean {
-    return this.dashTime > 0
+  get alive(): boolean {
+    return this.health > 0
   }
 
-  /** One fixed step. `cameraYaw` makes stick/WASD movement camera-relative. */
+  /** The capsule is disabled while riding in a car so it never blocks the vehicle controller. */
+  setColliderEnabled(enabled: boolean): void {
+    this.collider.setEnabled(enabled)
+  }
+
   step(dt: number, intent: PlayerIntent, cameraYaw: number, events: PlayerEvent[]): void {
+    this.sinceHurt += dt
+    this.invulnerable = Math.max(0, this.invulnerable - dt)
+    if (this.sinceHurt > P.regenDelay && this.health < P.maxHealth * P.regenCap) {
+      this.health = Math.min(P.maxHealth * P.regenCap, this.health + P.regenRate * dt)
+    }
+
     const forward = new THREE.Vector3(-Math.sin(cameraYaw), 0, -Math.cos(cameraYaw))
     const right = new THREE.Vector3().crossVectors(forward, UP)
     const wish = new THREE.Vector3().addScaledVector(right, intent.moveX).addScaledVector(forward, intent.moveY)
     const wishLen = Math.min(1, wish.length())
     if (wishLen > 0.01) wish.normalize()
 
-    this.coyote = this.grounded ? P.coyoteTime : Math.max(0, this.coyote - dt)
-    this.jumpBuffer = intent.jumpPressed ? P.jumpBuffer : Math.max(0, this.jumpBuffer - dt)
-    this.dashCooldown = Math.max(0, this.dashCooldown - dt)
+    this.coyote = this.grounded ? 0.12 : Math.max(0, this.coyote - dt)
+    this.jumpBuffer = intent.jumpPressed ? 0.15 : Math.max(0, this.jumpBuffer - dt)
 
-    // A valid jump takes priority over a dash; do not let the dash outlive its input buffer.
-    const jumpReady = this.jumpBuffer > 0 && this.coyote > 0
-    if (jumpReady) this.dashTime = 0
+    const aimSpeed = intent.aim ? 2.9 : intent.sprint ? P.sprintSpeed : P.walkSpeed
+    const speed = aimSpeed * wishLen
+    const control = this.grounded ? 1 : P.airControl
+    const target = wish.clone().multiplyScalar(speed)
+    const horizontal = new THREE.Vector3(this.velocity.x, 0, this.velocity.z)
+    horizontal.lerp(target, 1 - Math.exp(-(P.acceleration / 6) * control * dt))
+    this.velocity.x = horizontal.x
+    this.velocity.z = horizontal.z
 
-    if (intent.dashPressed && this.dashCooldown <= 0 && !jumpReady) {
-      tuning.activate('dash')
-      const dir = wishLen > 0.01 ? wish : new THREE.Vector3(-Math.sin(this.facing), 0, -Math.cos(this.facing))
-      this.facing = Math.atan2(-dir.x, -dir.z)
-      this.velocity.set(dir.x * P.dashSpeed, Math.max(this.velocity.y, 0), dir.z * P.dashSpeed)
-      this.dashTime = P.dashTime
-      this.dashCooldown = P.dashCooldown
-      events.push({ type: 'dash' })
+    if (this.jumpBuffer > 0 && this.coyote > 0) {
+      this.velocity.y = P.jumpSpeed
+      this.jumping = true
+      this.jumpBuffer = 0
+      this.coyote = 0
+      this.grounded = false
+      events.push({ type: 'jump' })
     }
+    const rising = this.velocity.y > 0
+    const gravity = rising && this.jumping && !intent.jumpHeld ? P.lowJumpGravity : P.gravity
+    this.velocity.y = Math.max(P.maxFall, this.velocity.y + gravity * dt)
 
-    if (this.dashTime > 0) {
-      this.dashTime -= dt
-      this.velocity.y = Math.max(this.velocity.y, 0)
-    } else {
-      const speed = (intent.sprint ? P.sprintSpeed : P.walkSpeed) * wishLen
-      const control = this.grounded ? 1 : P.airControl
-      const target = wish.clone().multiplyScalar(speed)
-      const horizontal = new THREE.Vector3(this.velocity.x, 0, this.velocity.z)
-      horizontal.lerp(target, 1 - Math.exp(-(P.acceleration / 6) * control * dt))
-      this.velocity.x = horizontal.x
-      this.velocity.z = horizontal.z
-
-      if (jumpReady) {
-        tuning.activate('jump')
-        this.velocity.y = P.jumpSpeed
-        this.jumping = true
-        this.jumpBuffer = 0
-        this.coyote = 0
-        this.grounded = false
-        this.platform = undefined
-        this.squash = -0.35
-        events.push({ type: 'jump' })
-      }
-      const rising = this.velocity.y > 0
-      const gravity = rising && this.jumping && !intent.jumpHeld ? P.lowJumpGravity : P.gravity
-      this.velocity.y = Math.max(P.maxFall, this.velocity.y + gravity * dt)
-    }
-
-    if (wishLen > 0.1 && this.dashTime <= 0) {
-      const targetYaw = Math.atan2(-wish.x, -wish.z)
-      this.facing = dampAngle(this.facing, targetYaw, P.turnSpeed, dt)
+    if (intent.aim) {
+      this.facing = dampAngle(this.facing, cameraYaw, 18, dt)
+    } else if (wishLen > 0.1) {
+      this.facing = dampAngle(this.facing, Math.atan2(-wish.x, -wish.z), P.turnSpeed, dt)
     }
 
     const desired = this.velocity.clone().multiplyScalar(dt)
-    if (this.platform) desired.add(this.platform.delta)
     this.controller.computeColliderMovement(this.collider, desired)
     const moved = this.controller.computedMovement()
     const wasGrounded = this.grounded
     this.grounded = this.controller.computedGrounded()
-
-    // Bumped a ceiling: stop rising. Hit a wall mid-dash: end the dash.
     if (this.velocity.y > 0 && moved.y < desired.y - 1e-3) this.velocity.y = 0
     if (this.grounded) {
-      if (!wasGrounded && this.velocity.y < -6) {
-        events.push({ type: 'land', impact: Math.min(1, -this.velocity.y / 30) })
-        this.squash = Math.min(0.45, -this.velocity.y / 60)
-      }
+      if (!wasGrounded && this.velocity.y < -7) events.push({ type: 'land', impact: Math.min(1, -this.velocity.y / 30) })
       if (this.velocity.y < 0) this.velocity.y = -1
       this.jumping = false
     }
 
     const cur = this.body.translation()
-    const next = { x: cur.x + moved.x, y: cur.y + moved.y, z: cur.z + moved.z }
-    this.body.setNextKinematicTranslation(next)
-    this.platform = this.grounded ? this.findPlatform(next) : undefined
+    this.body.setNextKinematicTranslation({ x: cur.x + moved.x, y: cur.y + moved.y, z: cur.z + moved.z })
 
-    if (this.grounded && !this.platform) {
-      this.safeTimer += dt
-      if (this.safeTimer > 0.4) this.safe.set(next.x, next.y + 0.2, next.z)
-    } else {
-      this.safeTimer = 0
+    const planar = Math.hypot(this.velocity.x, this.velocity.z)
+    if (this.grounded && planar > 1.5) {
+      this.stepTimer += dt * planar
+      if (this.stepTimer > 2.4) {
+        this.stepTimer = 0
+        events.push({ type: 'step' })
+      }
     }
   }
 
-  private findPlatform(pos: { x: number; y: number; z: number }): MovingPlatform | undefined {
-    const feet = pos.y - P.halfHeight - P.radius
-    return this.movers.find(m => {
-      const c = m.body.translation()
-      const top = c.y + m.half.y
-      return Math.abs(feet - top) < 0.2 && Math.abs(pos.x - c.x) < m.half.x + P.radius * 0.6 && Math.abs(pos.z - c.z) < m.half.z + P.radius * 0.6
-    })
-  }
-
-  /** Teleport (respawn). Clears velocity and interpolation so the camera does not streak. */
-  teleport(to: THREE.Vector3): void {
+  teleport(to: THREE.Vector3, yaw = this.facing): void {
     this.body.setTranslation(to, true)
     this.body.setNextKinematicTranslation(to)
     this.velocity.set(0, 0, 0)
-    this.platform = undefined
-    this.dashTime = 0
+    this.facing = yaw
     this.root.position.copy(to)
     this.physics.snap(this.body)
   }
 
-  /** Knock the player away from a hazard. */
-  knockback(from: THREE.Vector3): void {
-    const away = this.position.sub(from).setY(0)
-    if (away.lengthSq() < 1e-4) away.set(1, 0, 0)
-    away.normalize().multiplyScalar(9)
-    this.velocity.set(away.x, 7, away.z)
-    this.dashTime = 0
-    this.grounded = false
-    this.platform = undefined
+  takeDamage(amount: number): boolean {
+    if (this.invulnerable > 0) return false
+    this.health = Math.max(0, this.health - amount)
+    this.sinceHurt = 0
+    this.invulnerable = 0.25
+    return this.health <= 0
   }
 
-  /** Visual-only animation, once per rendered frame after `physics.sync()`. */
-  animate(frameSeconds: number, time: number, invulnerable: boolean, ground: number | null): void {
+  heal(amount: number): void {
+    this.health = Math.min(P.maxHealth, this.health + amount)
+  }
+
+  reset(): void {
+    this.health = P.maxHealth
+    this.sinceHurt = 99
+  }
+
+  /** Visual-only animation; call once per rendered frame after `physics.sync()`. */
+  animate(frameSeconds: number, time: number, moving: boolean): void {
     const speed = Math.hypot(this.velocity.x, this.velocity.z)
     this.model.rotation.y = this.facing
-    this.squash = THREE.MathUtils.damp(this.squash, 0, 10, frameSeconds)
-    const stretch = this.grounded ? 0 : THREE.MathUtils.clamp(this.velocity.y / 60, -0.12, 0.18)
-    const s = 1 - this.squash + stretch
-    this.model.scale.set(1 / Math.sqrt(Math.max(s, 0.5)), s, 1 / Math.sqrt(Math.max(s, 0.5)))
-    if (this.grounded && speed > 0.5) this.runCycle += frameSeconds * speed * 1.6
-    const bob = this.grounded ? Math.abs(Math.sin(this.runCycle)) * 0.08 * Math.min(1, speed / 6) : 0
-    this.model.position.y = bob
-    this.model.rotation.x = -Math.min(0.28, speed / 40) * (this.dashing ? 1.6 : 1)
-    this.model.visible = !invulnerable || Math.floor(time * 16) % 2 === 0
-    ;(this.eyes.material as THREE.MeshStandardMaterial).emissiveIntensity = this.dashing ? 4 : 2.2
+    this.aimBlend = THREE.MathUtils.damp(this.aimBlend, moving && speed > 3 ? 0.25 : this.aimBlend > 0.5 ? 0.25 : 0, 10, frameSeconds)
+    this.recoil = Math.max(0, this.recoil - frameSeconds * 6)
 
-    // Blob shadow: always-on depth cue for platforming, even with real shadows disabled.
-    if (ground === null) {
-      this.shadow.visible = false
+    const stride = Math.min(1, speed / 7)
+    if (this.grounded && speed > 0.4) this.runCycle += frameSeconds * (6 + speed * 0.9)
+    const swing = Math.sin(this.runCycle) * stride * 0.75
+    const { legL, legR, armL, armR, torso, head } = this.limbs
+
+    legL.rotation.x = swing
+    legR.rotation.x = -swing
+    armL.rotation.x = -swing * 0.8
+    armR.rotation.x = swing * 0.8
+    armL.rotation.z = 0.08
+    armR.rotation.z = -0.08
+    torso.position.y = 1.16 + Math.abs(Math.sin(this.runCycle * 2)) * 0.04 * stride
+    torso.rotation.y = Math.sin(this.runCycle) * 0.08 * stride
+    head.rotation.y = -torso.rotation.y * 0.5
+    if (!this.grounded) {
+      legL.rotation.x = -0.35
+      legR.rotation.x = 0.35
+      armL.rotation.z = 0.5
+      armR.rotation.z = -0.5
+    }
+    // Aim pose: both arms forward, weapon held at chest height.
+    const aim = this.aimBlend > 0.5 ? 1 : 0
+    if (aim) {
+      armR.rotation.x = -1.45 + this.recoil * 0.35
+      armL.rotation.x = -1.2
+      armR.rotation.z = 0
+      armL.rotation.z = 0
+      armL.rotation.y = 0.35
+      torso.rotation.y = 0
+      head.rotation.y = 0
     } else {
-      const feet = this.root.position.y - P.halfHeight - P.radius
-      const height = Math.max(0, feet - ground)
-      this.shadow.visible = height < 14
-      this.shadow.position.set(this.root.position.x, ground + 0.03, this.root.position.z)
-      const k = THREE.MathUtils.clamp(1 - height / 14, 0.25, 1)
-      this.shadow.scale.setScalar(k)
-      ;(this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.38 * k
+      armL.rotation.y = 0
     }
+    this.model.position.y = -(P.halfHeight + P.radius) + (this.grounded ? 0 : 0.02)
+    this.model.visible = this.invulnerable <= 0 || Math.floor(time * 20) % 2 === 0
+    void moving
+  }
+}
+
+/** Builds the low-poly carioca body and returns its animated pivots. */
+function buildBody(model: THREE.Group): { legL: THREE.Group; legR: THREE.Group; armL: THREE.Group; armR: THREE.Group; torso: THREE.Group; head: THREE.Group } {
+  const skin = new THREE.MeshStandardMaterial({ color: '#8a5a3b', roughness: 0.75 })
+  const shirt = new THREE.MeshStandardMaterial({ color: '#f2e6cf', roughness: 0.8 })
+  const shorts = new THREE.MeshStandardMaterial({ color: '#d94a4a', roughness: 0.8 })
+  const capMat = new THREE.MeshStandardMaterial({ color: '#2f6f5a', roughness: 0.8 })
+  const dark = new THREE.MeshStandardMaterial({ color: '#1f1b26', roughness: 0.6 })
+  const gold = new THREE.MeshStandardMaterial({ color: '#e8c15a', metalness: 0.6, roughness: 0.3 })
+
+  const torso = new THREE.Group()
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.66, 0.34), shirt)
+  chest.position.y = 0.0
+  const belly = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.3, 0.32), shirt)
+  belly.position.y = -0.44
+  const hips = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.28, 0.34), shorts)
+  hips.position.y = -0.66
+  const chain = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 6, 16), gold)
+  chain.position.set(0, 0.22, -0.18)
+  chain.rotation.x = Math.PI / 2
+  torso.add(chest, belly, hips, chain)
+  torso.position.y = 1.16
+  torso.traverse(o => { o.castShadow = true })
+
+  const head = new THREE.Group()
+  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.4, 0.36), skin)
+  skull.position.y = 0.18
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.4), capMat)
+  cap.position.y = 0.4
+  const brim = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 0.2), capMat)
+  brim.position.set(0, 0.35, -0.28)
+  const shades = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.08, 0.04), dark)
+  shades.position.set(0, 0.22, -0.19)
+  head.add(skull, cap, brim, shades)
+  head.position.y = 0.62
+  head.traverse(o => { o.castShadow = true })
+
+  const limb = (upper: THREE.Material, lower: THREE.Material, w: number, h: number) => {
+    const g = new THREE.Group()
+    const top = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.55, w), upper)
+    top.position.y = -h * 0.28
+    const bottom = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, h * 0.5, w * 0.9), lower)
+    bottom.position.y = -h * 0.75
+    g.add(top, bottom)
+    g.traverse(o => { o.castShadow = true })
+    return g
   }
 
-  private buildModel(): THREE.Mesh {
-    const shell = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.45, metalness: 0.05 })
-    const accent = new THREE.MeshStandardMaterial({ color: '#ff7a45', roughness: 0.5 })
-    const dark = new THREE.MeshStandardMaterial({ color: '#23213a', roughness: 0.3, metalness: 0.2 })
-    const eyes = new THREE.MeshStandardMaterial({ color: '#7ef9ff', emissive: '#7ef9ff', emissiveIntensity: 2.2 })
+  const armL = limb(skin, skin, 0.17, 0.7)
+  armL.position.set(-0.4, 1.42, 0)
+  const armR = limb(skin, skin, 0.17, 0.7)
+  armR.position.set(0.4, 1.42, 0)
+  const legL = limb(shorts, skin, 0.2, 0.8)
+  legL.position.set(-0.17, 0.86, 0)
+  const legR = limb(shorts, skin, 0.2, 0.8)
+  legR.position.set(0.17, 0.86, 0)
 
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.36, 6, 16), shell)
-    torso.position.y = -0.3
-    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.06, 8, 24), accent)
-    belt.rotation.x = Math.PI / 2
-    belt.position.y = -0.36
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.4, 24, 16), shell)
-    head.position.y = 0.42
-    const visor = new THREE.Mesh(new THREE.SphereGeometry(0.34, 24, 12, Math.PI * 0.6, Math.PI * 0.8, Math.PI * 0.3, Math.PI * 0.38), dark)
-    visor.position.set(0, 0.42, -0.07)
-    visor.rotation.y = Math.PI
-    const eyeGeo = new THREE.CapsuleGeometry(0.045, 0.08, 4, 8)
-    const eyeL = new THREE.Mesh(eyeGeo, eyes)
-    const eyeR = new THREE.Mesh(eyeGeo, eyes)
-    eyeL.position.set(-0.12, 0.44, -0.36)
-    eyeR.position.set(0.12, 0.44, -0.36)
-    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.28, 6), dark)
-    antenna.position.set(0.14, 0.9, 0.04)
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshStandardMaterial({ color: '#ff7a45', emissive: '#ff7a45', emissiveIntensity: 1.2 }))
-    tip.position.set(0.14, 1.06, 0.04)
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.44, 0.2), accent)
-    pack.position.set(0, -0.2, 0.36)
-    const footGeo = new THREE.SphereGeometry(0.16, 12, 8)
-    const footL = new THREE.Mesh(footGeo, dark)
-    const footR = new THREE.Mesh(footGeo, dark)
-    footL.scale.set(1, 0.6, 1.3)
-    footR.scale.set(1, 0.6, 1.3)
-    footL.position.set(-0.17, -0.84, -0.04)
-    footR.position.set(0.17, -0.84, -0.04)
-
-    for (const m of [torso, belt, head, visor, antenna, tip, pack, footL, footR, eyeL, eyeR]) {
-      m.castShadow = true
-      this.model.add(m)
-    }
-    return eyeL
+  // Flip-flops.
+  for (const [g, x] of [[legL, -0.17], [legR, 0.17]] as const) {
+    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.4), dark)
+    sole.position.set(0, -0.78, -0.06)
+    g.add(sole)
+    void x
   }
+
+  // Pistol held in the right hand (hidden until aiming is handled by visibility of arms).
+  const pistol = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.28), dark)
+  pistol.position.set(0, -0.62, -0.16)
+  armR.add(pistol)
+
+  model.add(torso, head, armL, armR, legL, legR)
+  return { legL, legR, armL, armR, torso, head }
 }
 
 function dampAngle(from: number, to: number, lambda: number, dt: number): number {

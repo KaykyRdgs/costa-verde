@@ -1,99 +1,66 @@
-import { CONFIG } from './config'
+/** Pure economy and progression rules (unit tested). Scene code reports events and reads state. */
 
-/**
- * Pure run rules: score, combo, lives, clock, win/lose. No three.js, no Rapier, no DOM — the
- * scene reports events and reads the resulting state, and unit tests cover every rule here.
- */
-export type RunPhase = 'playing' | 'won' | 'lost'
-export type LoseReason = 'time' | 'lives'
+export const MISSION_IDS = ['entrega', 'carro', 'fuga'] as const
+export type MissionId = (typeof MISSION_IDS)[number]
+export type MissionStatus = 'locked' | 'available' | 'active' | 'done'
 
-export type RunState = {
-  unranked: boolean
-  phase: RunPhase
-  loseReason?: LoseReason
-  score: number
-  lives: number
-  timeLeft: number
-  elapsed: number
-  collected: number
-  total: number
-  combo: number
-  comboTimer: number
-  invulnerable: number
-  /** End-of-run bonuses (already included in `score`), kept separate for the results screen. */
-  timeBonus: number
-  lifeBonus: number
+export type Progress = {
+  money: number
+  missions: Record<MissionId, MissionStatus>
+  smgOwned: boolean
+  ammo: number
 }
 
-export function createRun(totalCores: number, rules = CONFIG): RunState {
+export function newProgress(money: number): Progress {
   return {
-    unranked: false,
-    phase: 'playing',
-    score: 0,
-    lives: rules.run.lives,
-    timeLeft: rules.run.seconds,
-    elapsed: 0,
-    collected: 0,
-    total: totalCores,
-    combo: 0,
-    comboTimer: 0,
-    invulnerable: 0,
-    timeBonus: 0,
-    lifeBonus: 0,
+    money,
+    missions: { entrega: 'available', carro: 'locked', fuga: 'locked' },
+    smgOwned: false,
+    ammo: 0,
   }
 }
 
-export function tick(s: RunState, dt: number): RunState {
-  if (s.phase !== 'playing') return s
-  const timeLeft = Math.max(0, s.timeLeft - dt)
-  const comboTimer = Math.max(0, s.comboTimer - dt)
-  const next: RunState = {
-    ...s,
-    timeLeft,
-    elapsed: s.elapsed + dt,
-    comboTimer,
-    combo: comboTimer > 0 ? s.combo : 0,
-    invulnerable: Math.max(0, s.invulnerable - dt),
+/** Unlock the next mission after a completion; returns a new record. */
+export function unlockNext(missions: Record<MissionId, MissionStatus>): Record<MissionId, MissionStatus> {
+  const next = { ...missions }
+  const order: MissionId[] = [...MISSION_IDS]
+  for (let i = 0; i < order.length - 1; i += 1) {
+    if (next[order[i]] === 'done' && next[order[i + 1]] === 'locked') next[order[i + 1]] = 'available'
   }
-  if (timeLeft <= 0) return { ...next, phase: 'lost', loseReason: 'time' }
   return next
 }
 
-/** A core was picked up. Returns the new state and the points it was worth (for popups). */
-export function collect(s: RunState, rules = CONFIG): { state: RunState; points: number } {
-  if (s.phase !== 'playing') return { state: s, points: 0 }
-  const combo = Math.min(rules.score.comboMax, s.comboTimer > 0 ? s.combo + 1 : 1)
-  const points = rules.score.core * combo
-  const collected = s.collected + 1
-  let next: RunState = { ...s, score: s.score + points, combo, comboTimer: rules.score.comboWindow, collected }
-  if (collected >= s.total) {
-    const timeBonus = Math.ceil(next.timeLeft) * rules.score.timeBonus
-    const lifeBonus = next.lives * rules.score.lifeBonus
-    next = { ...next, phase: 'won', timeBonus, lifeBonus, score: next.score + timeBonus + lifeBonus }
-  }
-  return { state: next, points }
+export function completeMission(p: Progress, id: MissionId, reward: number): Progress {
+  const missions = { ...p.missions, [id]: 'done' as MissionStatus }
+  return { ...p, money: p.money + reward, missions: unlockNext(missions) }
 }
 
-/** The player was hit or fell. Ignored while invulnerable unless `fell` (falling always costs a life). */
-export function damage(s: RunState, fell = false, rules = CONFIG): { state: RunState; hurt: boolean } {
-  if (s.phase !== 'playing') return { state: s, hurt: false }
-  if (!fell && s.invulnerable > 0) return { state: s, hurt: false }
-  const lives = s.lives - 1
-  const next: RunState = { ...s, lives, combo: 0, comboTimer: 0, invulnerable: rules.run.invulnerable }
-  if (lives <= 0) return { state: { ...next, lives: 0, phase: 'lost', loseReason: 'lives' }, hurt: true }
-  return { state: next, hurt: true }
+export function canAfford(p: Progress, cost: number): boolean {
+  return p.money >= cost
 }
 
-/** Star rating on the results screen: 1 for finishing, +1 at half time left, +1 with no hits. */
-export function stars(s: RunState, rules = CONFIG): number {
-  if (s.phase !== 'won') return 0
-  let n = 1
-  if (s.timeLeft >= rules.run.seconds / 2) n += 1
-  if (s.lives === rules.run.lives) n += 1
-  return n
+export function spend(p: Progress, cost: number): Progress | null {
+  if (p.money < cost) return null
+  return { ...p, money: p.money - cost }
 }
 
-export function formatClock(seconds: number): string {
-  const whole = Math.max(0, Math.ceil(seconds))
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+export function earn(p: Progress, amount: number): Progress {
+  return { ...p, money: p.money + amount }
+}
+
+/** Money lost on death, rounded to the nearest 10. */
+export function deathLoss(money: number, fraction: number): number {
+  return Math.round((money * fraction) / 10) * 10
+}
+
+export function wantedLevel(heat: number, max: number): number {
+  return Math.min(max, Math.max(0, Math.ceil(heat - 1e-6)))
+}
+
+export function nextMission(p: Progress): MissionId | null {
+  return MISSION_IDS.find(id => p.missions[id] === 'available') ?? null
+}
+
+export function missionLabel(id: MissionId): string {
+  return { entrega: 'Entrega na Ladeira', carro: 'O Carro do Chefão', fuga: 'Fuga da Orla' }[id]
 }

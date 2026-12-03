@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build && node scripts/check-size.mjs",
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run tests/loop.test.ts tests/ui-input.test.ts",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

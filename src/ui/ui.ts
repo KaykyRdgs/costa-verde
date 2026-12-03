@@ -1,51 +1,46 @@
 import type { Audio } from '../engine/audio'
 import type { I18n } from '../engine/i18n'
 import type { Input } from '../engine/input'
-import { insertScore, type Locale, type Quality, type SaveData, type SaveStore } from '../engine/save'
-import { CONFIG } from '../game/config'
-import type { Compass, Hint } from '../game/game'
-import { formatClock, stars, type RunState } from '../game/rules'
+import type { Quality, SaveData, SaveStore } from '../engine/save'
+import type { HudState, MapState, ShopItem } from '../game/game'
+import type { MissionId, MissionStatus } from '../game/rules'
+import { Minimap, type MinimapData } from './minimap'
 
-export type Screen = 'boot' | 'title' | 'hud' | 'pause' | 'settings' | 'leaderboard' | 'results'
+export type Screen = 'boot' | 'title' | 'hud' | 'pause' | 'settings' | 'controls' | 'phone' | 'shop' | 'result' | 'wasted'
+
+export type MissionCard = { id: MissionId; title: string; giver: string; brief: string; status: MissionStatus; reward: number }
+export type ShopData = { money: number; smgOwned: boolean; wanted: number }
 
 export type UiActions = {
   play(): void
   resume(): void
-  restart(): void
   quit(): void
+  close(): void
   settings(patch: Partial<SaveData>): void
+  startMission(id: MissionId): void
+  buy(item: ShopItem): boolean
+  resetProgress(): void
 }
 
 const ICON = {
-  core: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1 21 12 12 23 3 12Z" fill="currentColor"/><path d="M12 1 21 12H3Z" fill="#fff" opacity=".35"/></svg>',
-  cell: '<svg viewBox="0 0 20 30" aria-hidden="true"><rect x="6" y="0" width="8" height="4" rx="1.5" fill="currentColor"/><rect x="1.5" y="4" width="17" height="25" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><rect class="fill" x="5" y="8" width="10" height="17" rx="2" fill="currentColor"/></svg>',
   star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.8 5.7 21.4l1.5-7.1L1.8 9.4 9 8.6Z" fill="currentColor"/></svg>',
-  arrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 20 20 12 15 4 20Z" fill="currentColor"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5" fill="currentColor"/><rect x="14" y="4" width="5" height="16" rx="1.5" fill="currentColor"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="9" y="5" width="6" height="11" rx="1" fill="currentColor"/></svg>',
+  health: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8-4.9-8-11a4.6 4.6 0 0 1 8-3 4.6 4.6 0 0 1 8 3c0 6.1-8 11-8 11Z" fill="currentColor"/></svg>',
 }
 
-/** Glyphs for control hints, per input method. */
-const GLYPH = {
-  keyboard: { keys: '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', jump: '<kbd class="wide">Space</kbd>', dash: '<kbd>F</kbd>', select: '<kbd>Enter</kbd>', back: '<kbd>Esc</kbd>' },
-  gamepad: { keys: '<kbd class="round">L</kbd>', stickR: '<kbd class="round">R</kbd>', jump: '<kbd class="round a">A</kbd>', dash: '<kbd class="round x">X</kbd>', select: '<kbd class="round a">A</kbd>', back: '<kbd class="round b">B</kbd>' },
-}
-
-/**
- * DOM game UI: title, HUD, pause, settings, results and leaderboard as HTML/CSS layered over the
- * canvas. Every screen is keyboard-, gamepad- and touch-navigable; text comes from i18n keys and
- * re-renders on language change.
- */
+/** DOM game UI: title, HUD, phone, shop, pause, settings, results. Every screen is keyboard- and touch-navigable. */
 export class Ui {
   screen: Screen = 'boot'
   private readonly root: HTMLElement
   private readonly stack: Screen[] = []
-  private hudCache = new Map<string, string>()
-  private hintKey: Hint | null = null
+  private readonly hudCache = new Map<string, string>()
+  private minimap?: Minimap
+  private toastTimer = 0
   private navRepeat = 0
-  private lastRun?: RunState
-  private savedRank = -1
-  private stormShown = false
   private lastMethod = ''
+  private phoneCards: MissionCard[] = []
+  private shopState: ShopData = { money: 0, smgOwned: false, wanted: 0 }
 
   constructor(
     private readonly i18n: I18n,
@@ -59,12 +54,16 @@ export class Ui {
     this.root.addEventListener('click', e => this.onClick(e))
     this.root.addEventListener('input', e => this.onInput(e))
     this.root.addEventListener('focusin', e => {
-      if ((e.target as HTMLElement).matches('.btn, .seg button, .toggle')) this.audio.play('ui')
+      if ((e.target as HTMLElement).matches('.btn, .seg button, .toggle, .card-start')) this.audio.play('ui')
     })
     window.addEventListener('keydown', e => this.onKey(e))
-    i18n.onChange(() => this.translate())
     this.translate()
     this.refreshSettings()
+  }
+
+  initMinimap(data: MinimapData): void {
+    const canvas = this.q<HTMLCanvasElement>('#minimap')
+    this.minimap = new Minimap(canvas, data)
   }
 
   // ─── screens ────────────────────────────────────────────────────────────
@@ -74,7 +73,6 @@ export class Ui {
     this.setScreen(screen)
   }
 
-  /** Open an overlay screen (settings, leaderboard) that returns to the current one on Back. */
   push(screen: Screen): void {
     this.stack.push(this.screen)
     this.setScreen(screen)
@@ -83,21 +81,21 @@ export class Ui {
   back(): void {
     const prev = this.stack.pop()
     if (prev) this.setScreen(prev)
-    else if (this.screen === 'pause') this.actions.resume()
   }
 
   private setScreen(screen: Screen): void {
     this.screen = screen
+    const overlays: Screen[] = ['pause', 'settings', 'controls', 'phone', 'shop', 'result', 'wasted']
     for (const el of this.root.querySelectorAll<HTMLElement>('[data-screen]')) {
-      const active = el.dataset.screen === screen || (el.dataset.screen === 'hud' && (screen === 'pause' || screen === 'results' || (screen === 'settings' && this.stack.includes('pause'))))
+      const name = el.dataset.screen as Screen
+      const active = name === screen || (name === 'hud' && (overlays.includes(screen) || (screen === 'settings' && this.stack.includes('hud'))))
       el.classList.toggle('is-active', active)
       el.setAttribute('aria-hidden', String(!active))
     }
     this.root.dataset.activeScreen = screen
-    if (screen === 'title') this.renderBest()
-    if (screen === 'leaderboard') this.renderLeaderboard()
-    if (screen === 'hud') this.stormShown = false
-    // Focus the first control so keyboard and gamepad players can act immediately.
+    if (screen === 'title') this.renderProgress()
+    if (screen === 'phone') this.renderPhone()
+    if (screen === 'shop') this.renderShop()
     requestAnimationFrame(() => {
       const first = this.navItems()[0]
       if (first && this.input.method !== 'touch') first.focus({ preventScroll: true })
@@ -112,160 +110,119 @@ export class Ui {
 
   // ─── HUD ────────────────────────────────────────────────────────────────
 
-  updateHud(run: RunState, compass: Compass | null): void {
-    this.set('cores', `${run.collected}<small>/${run.total}</small>`)
-    this.set('score', run.score.toLocaleString(this.i18n.locale))
-    this.set('clock', formatClock(run.timeLeft))
-    const low = run.timeLeft <= CONFIG.drones.rageAt
-    this.q('.hud-clock').classList.toggle('is-low', low)
-    if (low && !this.stormShown && run.phase === 'playing') {
-      this.stormShown = true
-      this.banner(this.i18n.t('hud.storm'))
-    }
-    const cells = this.q('.hud-cells')
-    if (cells.childElementCount !== CONFIG.run.lives) {
-      cells.innerHTML = `<span class="hud-cell">${ICON.cell}</span>`.repeat(CONFIG.run.lives)
-    }
-    for (const [i, cell] of this.qa('.hud-cell').entries()) cell.classList.toggle('is-empty', i >= run.lives)
+  updateHud(hud: HudState, map: MapState): void {
+    this.set('money', this.money(hud.money))
+    this.set('weapon', hud.weapon)
+    this.set('ammo', hud.ammo === null ? '∞' : String(hud.ammo))
+    this.q<HTMLElement>('.health-fill').style.transform = `scaleX(${Math.max(0, Math.min(1, hud.health / 100))})`
+    this.set('health', String(hud.health))
 
-    const combo = this.q('.hud-combo')
-    combo.classList.toggle('is-active', run.combo > 1)
-    if (run.combo > 1) {
-      if (this.set('combo', `×${run.combo}`)) {
-        combo.classList.remove('pop')
-        void combo.offsetWidth
-        combo.classList.add('pop')
-      }
-      this.q<HTMLElement>('.hud-combo-bar i').style.transform = `scaleX(${run.comboTimer / CONFIG.score.comboWindow})`
+    for (const [i, star] of this.qa('.hud-stars .star').entries()) star.classList.toggle('is-on', i < hud.wanted)
+    this.q('.hud-stars').classList.toggle('is-hot', hud.wanted > 0)
+
+    const panel = this.q('.hud-mission')
+    panel.classList.toggle('is-hidden', !hud.mission)
+    if (hud.mission) {
+      this.set('missionTitle', hud.mission.title)
+      this.set('objective', hud.mission.objective)
+      this.set('missionDist', hud.mission.distance > 0 ? this.i18n.t('hud.distance', { m: Math.round(hud.mission.distance) }) : '')
+      this.set('missionTime', formatClock(hud.mission.timeLeft))
+      panel.classList.toggle('is-low', hud.mission.timeLeft < 30)
     }
 
-    const compassEl = this.q<HTMLElement>('.hud-compass')
-    compassEl.classList.toggle('is-hidden', !compass)
-    if (compass) {
-      this.q<HTMLElement>('.hud-compass-arrow').style.transform = `rotate(${-compass.angle}rad)`
-      this.set('distance', this.i18n.t('hud.nearest', { m: Math.round(compass.distance) }))
-      compassEl.dataset.rise = compass.rise > 2 ? 'up' : compass.rise < -2 ? 'down' : ''
+    this.q('.hud-car').classList.toggle('is-hidden', !hud.inCar)
+    if (hud.inCar) {
+      this.set('speed', this.i18n.t('hud.speed', { v: hud.speed }))
+      this.q<HTMLElement>('.car-fill').style.transform = `scaleX(${Math.max(0, Math.min(1, hud.carHealth / 100))})`
     }
+
+    const prompt = this.q('.hud-prompt')
+    prompt.classList.toggle('is-active', !!hud.prompt && !hud.inCar)
+    if (hud.prompt) this.set('prompt', hud.prompt)
+
+    this.minimap?.draw(map)
   }
 
-  popup(text: string, at: { x: number; y: number }, kind: 'score' | 'hurt'): void {
+  toast(text: string, kind: 'money' | 'info' | 'bad' = 'info'): void {
     const el = document.createElement('div')
-    el.className = `popup popup-${kind}`
+    el.className = `toast toast-${kind}`
     el.textContent = text
-    el.style.left = `${at.x}px`
-    el.style.top = `${at.y}px`
-    this.q('.popups').append(el)
-    el.addEventListener('animationend', () => el.remove())
+    this.q('.toasts').append(el)
+    this.toastTimer = 2.8
+    window.setTimeout(() => el.classList.add('is-out'), 2200)
+    window.setTimeout(() => el.remove(), 2800)
+    void this.toastTimer
   }
 
-  hurt(): void {
-    const v = this.q('.hurt-vignette')
-    v.classList.remove('flash')
-    void (v as HTMLElement).offsetWidth
-    v.classList.add('flash')
+  prompt(text: string | null): void {
+    const el = this.q('.hud-prompt')
+    el.classList.toggle('is-active', !!text)
+    if (text) this.set('prompt', text)
   }
 
-  hint(hint: Hint | null): void {
-    this.hintKey = hint
-    this.renderHint()
+  // ─── phone / shop ──────────────────────────────────────────────────────
+
+  setPhone(cards: MissionCard[]): void {
+    this.phoneCards = cards
+    if (this.screen === 'phone') this.renderPhone()
   }
 
-  private renderHint(): void {
-    const el = this.q('.hint')
-    const hint = this.hintKey
-    if (!hint) {
-      el.classList.remove('is-active')
-      return
-    }
-    const method = this.input.method
-    const glyph = method === 'gamepad' ? GLYPH.gamepad : GLYPH.keyboard
-    const key = hint === 'cores' ? 'hint.cores' : `hint.${hint}.${method === 'touch' && hint === 'look' ? 'keyboard' : method}`
-    const vars = { keys: glyph.keys, stick: hint === 'look' ? GLYPH.gamepad.stickR : GLYPH.gamepad.keys, key: hint === 'dash' ? glyph.dash : glyph.jump }
-    el.querySelector('span')!.innerHTML = this.i18n.t(key, vars)
-    el.classList.add('is-active')
-  }
-
-  private banner(text: string): void {
-    const el = this.q('.banner')
-    el.textContent = text
-    el.classList.remove('show')
-    void (el as HTMLElement).offsetWidth
-    el.classList.add('show')
-  }
-
-  // ─── results ────────────────────────────────────────────────────────────
-
-  showResults(run: RunState): void {
-    this.lastRun = run
-    this.savedRank = -1
-    const won = run.phase === 'won'
-    const el = this.q('[data-screen="results"]')
-    el.classList.toggle('is-won', won)
-    const titleKey = won ? 'results.won' : run.loseReason === 'time' ? 'results.lost.time' : 'results.lost.lives'
-    this.q('.results-title').setAttribute('data-i18n', titleKey)
-    const n = stars(run)
-    for (const [i, s] of this.qa('.results-stars .star').entries()) {
-      s.classList.toggle('is-on', i < n)
-      ;(s as HTMLElement).style.animationDelay = `${0.35 + i * 0.22}s`
-    }
-    const coreScore = run.score - run.timeBonus - run.lifeBonus
-    const fmt = (v: number) => v.toLocaleString(this.i18n.locale)
-    this.q('.r-cores').textContent = `${run.collected} / ${run.total}`
-    this.q('.r-core-score').textContent = fmt(coreScore)
-    this.q('.r-time').textContent = formatClock(run.elapsed)
-    this.q('.r-time-bonus').textContent = `+${fmt(run.timeBonus)}`
-    this.q('.r-life-bonus').textContent = `+${fmt(run.lifeBonus)}`
-    this.q('.r-total').textContent = fmt(run.score)
-    const best = this.save.data.leaderboard[0]?.score ?? 0
-    this.q('.results-best').classList.toggle('is-active', !run.unranked && run.score > best && run.score > 0)
-    const form = this.q('.results-save')
-    form.classList.toggle('is-hidden', run.unranked || run.score <= 0 || insertScore(this.save.data.leaderboard, this.entry(run)).rank < 0)
-    form.classList.remove('is-saved')
-    this.q<HTMLInputElement>('.results-name').value = this.save.data.playerName
-    this.q('.results-rank').textContent = ''
-    this.translate()
-    this.show('results')
-  }
-
-  private entry(run: RunState) {
-    return { name: this.q<HTMLInputElement>('.results-name')?.value.trim().slice(0, 16) || this.save.data.playerName, score: run.score, seconds: Math.round(run.elapsed), at: Date.now() }
-  }
-
-  private saveScore(): void {
-    if (!this.lastRun || this.lastRun.unranked || this.savedRank >= 0) return
-    const entry = this.entry(this.lastRun)
-    const { board, rank } = insertScore(this.save.data.leaderboard, entry)
-    this.save.update({ leaderboard: board, playerName: entry.name })
-    this.savedRank = rank
-    this.q('.results-save').classList.add('is-saved')
-    this.q('.results-rank').textContent = rank >= 0 ? this.i18n.t('results.rank', { rank: rank + 1 }) : ''
-    this.audio.play('ui')
-  }
-
-  private renderLeaderboard(): void {
-    const list = this.q('.board')
-    const board = this.save.data.leaderboard
-    if (board.length === 0) {
-      list.innerHTML = `<li class="board-empty">${this.i18n.t('leaderboard.empty')}</li>`
-      return
-    }
-    list.innerHTML = board
-      .map((e, i) => `<li class="${i === this.savedRank ? 'is-me' : ''}"><b>${i + 1}</b><span class="board-name"></span><span>${formatClock(e.seconds)}</span><em>${e.score.toLocaleString(this.i18n.locale)}</em></li>`)
+  private renderPhone(): void {
+    const list = this.q('.phone-list')
+    list.innerHTML = this.phoneCards
+      .map(c => {
+        const statusKey = `phone.status.${c.status}`
+        const canStart = c.status === 'available'
+        return `<article class="mission-card status-${c.status}">
+          <header><h3>${escapeHtml(c.title)}</h3><span class="mission-status">${this.i18n.t(statusKey)}</span></header>
+          <p class="mission-giver">${escapeHtml(c.giver)}</p>
+          <p class="mission-brief">${escapeHtml(c.brief)}</p>
+          <footer><span class="mission-reward">${this.i18n.t('phone.reward', { v: c.reward })}</span>
+          ${canStart ? `<button data-nav class="btn btn-small card-start" data-action="start" data-mission="${c.id}">${this.i18n.t('phone.start')}</button>` : ''}</footer>
+        </article>`
+      })
       .join('')
-    // Names are player-entered text: assign via textContent, never innerHTML.
-    list.querySelectorAll('.board-name').forEach((el, i) => (el.textContent = board[i].name))
+    this.set('phoneMoney', this.money(this.shopState.money))
   }
 
-  private renderBest(): void {
-    const best = this.save.data.leaderboard[0]?.score ?? 0
-    const el = this.q('.title-best')
-    el.classList.toggle('is-hidden', best <= 0)
-    el.textContent = this.i18n.t('menu.best', { score: best.toLocaleString(this.i18n.locale) })
+  setShop(data: ShopData): void {
+    this.shopState = data
+    if (this.screen === 'shop') this.renderShop()
   }
 
-  // ─── settings ───────────────────────────────────────────────────────────
+  private renderShop(): void {
+    this.set('shopMoney', this.money(this.shopState.money))
+    for (const btn of this.qa<HTMLButtonElement>('.buy-btn')) {
+      const item = btn.dataset.item as ShopItem
+      const owned = item === 'smg' && this.shopState.smgOwned
+      const unavailable = item === 'bribe' && this.shopState.wanted === 0
+      btn.disabled = owned || unavailable
+      btn.querySelector('span')!.textContent = owned ? this.i18n.t('shop.owned') : this.i18n.t('shop.buy')
+    }
+  }
 
-  /** Re-read the save into the Settings controls (call after changing settings outside the UI). */
+  showResult(kind: 'complete' | 'fail', title: string, detail: string, reward: number): void {
+    const el = this.q('[data-screen="result"]')
+    el.classList.toggle('is-won', kind === 'complete')
+    this.q('.result-title').textContent = kind === 'complete' ? title || this.i18n.t('result.complete') : this.i18n.t('result.fail')
+    this.q('.result-detail').textContent = detail
+    this.q('.result-reward').textContent = reward > 0 ? this.i18n.t('result.reward', { v: reward }) : ''
+    this.show('result')
+  }
+
+  showWasted(kind: 'wasted' | 'busted'): void {
+    const el = this.q('[data-screen="wasted"]')
+    this.q('.wasted-title').textContent = this.i18n.t(`${kind}.title`)
+    this.q('.wasted-text').textContent = this.i18n.t(`${kind}.text`)
+    el.classList.add('is-active')
+    window.setTimeout(() => {
+      el.classList.remove('is-active')
+      if (this.screen === 'wasted') this.show('hud')
+    }, 2600)
+  }
+
+  // ─── settings ──────────────────────────────────────────────────────────
+
   refreshSettings(): void {
     const d = this.save.data
     this.q<HTMLInputElement>('[name="musicVolume"]').value = String(d.musicVolume)
@@ -274,15 +231,13 @@ export class Ui {
     for (const t of this.qa<HTMLButtonElement>('.toggle')) {
       const on = d[t.dataset.setting as 'muted' | 'invertY' | 'reducedMotion'] === true
       t.setAttribute('aria-pressed', String(on))
-      t.querySelector('span')!.setAttribute('data-i18n', on ? 'settings.on' : 'settings.off')
+      t.querySelector('span')!.textContent = this.i18n.t(on ? 'settings.on' : 'settings.off')
     }
     for (const b of this.qa<HTMLButtonElement>('.seg button')) {
-      const key = b.parentElement!.dataset.setting as 'quality' | 'locale'
-      const current = key === 'locale' ? this.i18n.locale : d.quality
-      b.setAttribute('aria-pressed', String(b.dataset.value === current))
+      const key = b.parentElement!.dataset.setting as 'quality'
+      b.setAttribute('aria-pressed', String(b.dataset.value === d[key]))
     }
     for (const r of this.qa<HTMLInputElement>('input[type="range"]')) r.style.setProperty('--fill', `${((Number(r.value) - Number(r.min)) / (Number(r.max) - Number(r.min))) * 100}%`)
-    this.translate()
   }
 
   // ─── events ─────────────────────────────────────────────────────────────
@@ -299,24 +254,23 @@ export class Ui {
       return
     }
     if (target.matches('.seg button')) {
-      const key = target.parentElement!.dataset.setting
-      if (key === 'quality') this.actions.settings({ quality: target.dataset.value as Quality })
-      if (key === 'locale') this.actions.settings({ locale: target.dataset.value as Locale })
+      this.actions.settings({ quality: target.dataset.value as Quality })
       this.refreshSettings()
       this.audio.play('ui')
       return
     }
-    const action = target.dataset.action
-    switch (action) {
+    switch (target.dataset.action) {
       case 'play': this.actions.play(); break
       case 'resume': this.actions.resume(); break
-      case 'restart': this.actions.restart(); break
       case 'quit': this.actions.quit(); break
       case 'settings': this.push('settings'); break
-      case 'leaderboard': this.push('leaderboard'); break
+      case 'controls': this.push('controls'); break
       case 'back': this.back(); break
-      case 'save-score': this.saveScore(); break
+      case 'close': this.actions.close(); break
+      case 'start': this.actions.startMission(target.dataset.mission as MissionId); break
+      case 'buy': this.actions.buy(target.dataset.item as ShopItem); break
       case 'pause': window.dispatchEvent(new CustomEvent('game:pause')); break
+      case 'reset': this.actions.resetProgress(); break
     }
   }
 
@@ -328,16 +282,13 @@ export class Ui {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (this.screen === 'hud' || this.screen === 'boot') return
-    const typing = (e.target as HTMLElement).matches?.('input[type="text"]')
-    if ((e.code === 'Escape' || (e.code === 'Backspace' && !typing)) && this.screen !== 'title') {
-      // The pause toggle in main.ts owns Escape on the pause screen itself.
-      if (this.screen !== 'pause' && this.screen !== 'results') {
-        e.preventDefault()
-        // Escape is also the pause toggle; consume it so leaving Settings doesn't resume the run.
-        this.input.consume('pause')
-        this.back()
-      }
+    if (this.screen === 'hud' || this.screen === 'boot' || this.screen === 'wasted') return
+    if (e.code === 'Escape' || e.code === 'Backspace') {
+      if (this.screen === 'pause' || this.screen === 'result') return
+      e.preventDefault()
+      this.input.consume('pause')
+      if (this.screen === 'phone' || this.screen === 'shop') this.actions.close()
+      else if (this.stack.length) this.back()
       return
     }
     if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
@@ -346,14 +297,12 @@ export class Ui {
     }
   }
 
-  /** Per-frame gamepad menu navigation (keyboard uses native focus + onKey). */
   frame(frameSeconds: number): void {
     if (this.input.method !== this.lastMethod) {
       this.lastMethod = this.input.method
       this.renderPrompts()
-      this.renderHint()
     }
-    if (this.screen === 'hud' || this.screen === 'boot') return
+    if (this.screen === 'hud' || this.screen === 'boot' || this.screen === 'wasted') return
     if (this.input.method !== 'gamepad') {
       this.input.consume('confirm')
       this.input.consume('back')
@@ -378,9 +327,11 @@ export class Ui {
     } else if (Math.abs(y) < 0.3 && Math.abs(x) < 0.3) {
       this.navRepeat = 0
     }
-    // Navigation and confirm may arrive together; activate the newly focused control.
     if (this.input.consume('confirm')) (document.activeElement as HTMLElement | null)?.click()
-    if (this.input.consume('back') && this.screen !== 'title') this.back()
+    if (this.input.consume('back')) {
+      if (this.screen === 'phone' || this.screen === 'shop') this.actions.close()
+      else if (this.screen !== 'title') this.back()
+    }
   }
 
   private navItems(): HTMLElement[] {
@@ -391,7 +342,6 @@ export class Ui {
   private moveFocus(dir: 1 | -1): void {
     const items = this.navItems()
     if (items.length === 0) return
-    // Buttons inside one segmented control count as a single row.
     const rows: HTMLElement[][] = []
     for (const el of items) {
       const seg = el.parentElement?.matches('.seg') ? el.parentElement : null
@@ -406,30 +356,35 @@ export class Ui {
 
   // ─── helpers ────────────────────────────────────────────────────────────
 
+  private money(v: number): string {
+    return `R$ ${v.toLocaleString('pt-BR')}`
+  }
+
   private translate(): void {
     for (const el of this.root.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = this.i18n.t(el.dataset.i18n!)
     for (const el of this.root.querySelectorAll<HTMLElement>('[data-i18n-label]')) el.setAttribute('aria-label', this.i18n.t(el.dataset.i18nLabel!))
-    for (const el of this.root.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]')) el.placeholder = this.i18n.t(el.dataset.i18nPlaceholder!)
     this.renderPrompts()
-    this.renderHint()
-    if (this.screen === 'title') this.renderBest()
-    if (this.screen === 'leaderboard') this.renderLeaderboard()
+    this.renderProgress()
     this.hudCache.clear()
     document.title = this.i18n.t('game.title')
   }
 
-  /** Bottom-bar button prompts follow the active input method. */
+  private renderProgress(): void {
+    const done = Object.values(this.save.data.missions).filter(s => s === 'done').length
+    const el = this.q('.title-progress')
+    el.textContent = this.i18n.t('title.progress', { money: this.save.data.money.toLocaleString('pt-BR'), done })
+  }
+
   renderPrompts(): void {
-    const g = this.input.method === 'gamepad' ? GLYPH.gamepad : GLYPH.keyboard
-    const html = this.input.method === 'touch' ? '' : `<span>${g.select} ${this.i18n.t('prompt.select')}</span><span>${g.back} ${this.i18n.t('prompt.back')}</span>`
+    const html = this.input.method === 'touch' ? '' : `<span><kbd>Esc</kbd> ${this.i18n.t('controls.pause')}</span><span><kbd>M</kbd> ${this.i18n.t('controls.phone')}</span>`
     for (const el of this.qa('.prompts')) el.innerHTML = html
   }
 
-  /** Update a HUD text slot only when it changed; returns true if it did. */
-  private set(slot: string, html: string): boolean {
-    if (this.hudCache.get(slot) === html) return false
-    this.hudCache.set(slot, html)
-    this.q(`[data-slot="${slot}"]`).innerHTML = html
+  private set(slot: string, text: string): boolean {
+    if (this.hudCache.get(slot) === text) return false
+    this.hudCache.set(slot, text)
+    const el = this.root.querySelector(`[data-slot="${slot}"]`)
+    if (el) el.textContent = text
     return true
   }
 
@@ -446,6 +401,11 @@ export class Ui {
       `<label class="row"><span data-i18n="${label}"></span><input data-nav type="range" name="${name}" min="${min}" max="${max}" step="${step}"></label>`
     const toggle = (setting: string, label: string) =>
       `<div class="row"><span data-i18n="${label}"></span><button data-nav class="toggle" data-setting="${setting}" aria-pressed="false"><i></i><span></span></button></div>`
+    const shopItem = (item: ShopItem, label: string, desc: string, price: number) => `
+      <div class="shop-item">
+        <div><h3 data-i18n="${label}"></h3><p data-i18n="${desc}"></p></div>
+        <div class="shop-side"><b>R$ ${price}</b><button data-nav class="btn btn-small buy-btn" data-action="buy" data-item="${item}"><span data-i18n="shop.buy"></span></button></div>
+      </div>`
     return /* html */ `
 <section class="screen screen-boot is-active" data-screen="boot">
   <div class="boot-logo" data-i18n="game.title"></div>
@@ -455,16 +415,14 @@ export class Ui {
 
 <section class="screen screen-title" data-screen="title">
   <div class="title-vignette"></div>
-  <div class="title-best is-hidden"></div>
   <div class="title-block">
-    <div class="logo">
-      <span class="logo-gem">${ICON.core}</span>
-      <h1 class="logo-text" data-i18n="game.title"></h1>
-    </div>
+    <p class="kicker">Rio de Janeiro · 2026</p>
+    <h1 class="logo-text" data-i18n="game.title"></h1>
     <p class="tagline" data-i18n="game.tagline"></p>
+    <p class="title-progress"></p>
     <nav class="menu">
       <button data-nav class="btn btn-primary" data-action="play"><span data-i18n="menu.play"></span></button>
-      <button data-nav class="btn" data-action="leaderboard"><span data-i18n="menu.leaderboard"></span></button>
+      <button data-nav class="btn" data-action="controls"><span data-i18n="menu.controls"></span></button>
       <button data-nav class="btn" data-action="settings"><span data-i18n="menu.settings"></span></button>
     </nav>
   </div>
@@ -473,26 +431,62 @@ export class Ui {
 
 <section class="screen screen-hud" data-screen="hud">
   <div class="hurt-vignette"></div>
-  <div class="popups"></div>
-  <div class="hud-top-left">
-    <div class="hud-panel hud-cores"><span class="hud-core-icon">${ICON.core}</span><b data-slot="cores"></b></div>
-    <div class="hud-score"><span data-i18n="hud.score"></span><b data-slot="score"></b></div>
+  <div class="toasts"></div>
+  <div class="hud-top">
+    <div class="hud-left">
+      <div class="hud-stars">${`<span class="star">${ICON.star}</span>`.repeat(3)}</div>
+      <div class="hud-health"><span class="hud-icon">${ICON.health}</span><div class="health-bar"><i class="health-fill"></i></div><b data-slot="health"></b></div>
+    </div>
+    <div class="hud-right">
+      <div class="hud-money"><span data-i18n="hud.money"></span><b data-slot="money"></b></div>
+      <div class="hud-weapon"><b data-slot="weapon"></b><span data-slot="ammo"></span></div>
+    </div>
   </div>
-  <div class="hud-top-center">
-    <div class="hud-clock"><b data-slot="clock"></b></div>
-    <div class="hud-compass"><span class="hud-compass-arrow">${ICON.arrow}</span><b data-slot="distance"></b></div>
+  <div class="hud-mission is-hidden">
+    <span class="mission-kicker" data-i18n="hud.mission"></span>
+    <b data-slot="missionTitle"></b>
+    <p data-slot="objective"></p>
+    <div class="mission-meta"><span data-slot="missionDist"></span><span class="mission-clock" data-slot="missionTime"></span></div>
   </div>
-  <div class="hud-top-right">
-    <div class="hud-cells">${`<span class="hud-cell">${ICON.cell}</span>`.repeat(CONFIG.run.lives)}</div>
-    <button class="hud-pause" data-action="pause" data-i18n-label="touch.pause">${ICON.pause}</button>
+  <div class="hud-car is-hidden"><b data-slot="speed"></b><div class="car-bar"><i class="car-fill"></i></div></div>
+  <div class="hud-prompt"><kbd>F</kbd><span data-slot="prompt"></span></div>
+  <div class="hud-bottom-left"><canvas id="minimap" width="168" height="168"></canvas></div>
+  <div class="hud-actions">
+    <button class="hud-btn" data-action="pause" data-i18n-label="touch.pause">${ICON.pause}</button>
+    <button class="hud-btn hud-btn-phone" data-touch="phone" data-i18n-label="hud.phone">${ICON.phone}</button>
   </div>
-  <div class="hud-combo"><b data-slot="combo"></b><span data-i18n="hud.combo"></span><div class="hud-combo-bar"><i></i></div></div>
-  <div class="banner"></div>
-  <div class="hint"><span></span></div>
   <div class="touch">
     <div class="touch-stick"><i></i></div>
-    <button class="touch-btn touch-dash" data-touch="dash"><span data-i18n="touch.dash"></span></button>
+    <button class="touch-btn touch-fire" data-touch="fire"><span data-i18n="touch.fire"></span></button>
+    <button class="touch-btn touch-aim" data-touch="aim"><span data-i18n="touch.aim"></span></button>
+    <button class="touch-btn touch-enter" data-touch="enter"><span data-i18n="touch.enter"></span></button>
     <button class="touch-btn touch-jump" data-touch="jump"><span data-i18n="touch.jump"></span></button>
+  </div>
+</section>
+
+<section class="screen screen-phone screen-modal" data-screen="phone">
+  <div class="phone-frame">
+    <header class="phone-head">
+      <div><h2 data-i18n="phone.title"></h2><p data-i18n="phone.subtitle"></p></div>
+      <div class="phone-wallet"><span data-i18n="phone.money"></span><b data-slot="phoneMoney"></b></div>
+    </header>
+    <div class="phone-list"></div>
+    <footer class="modal-foot"><button data-nav class="btn" data-action="close"><span data-i18n="phone.close"></span></button></footer>
+  </div>
+</section>
+
+<section class="screen screen-shop screen-modal" data-screen="shop">
+  <div class="modal modal-wide">
+    <h2 class="modal-title" data-i18n="shop.title"></h2>
+    <p class="modal-sub" data-i18n="shop.subtitle"></p>
+    <div class="shop-money"><span data-i18n="phone.money"></span><b data-slot="shopMoney"></b></div>
+    <div class="shop-list">
+      ${shopItem('medkit', 'shop.medkit', 'shop.medkit.desc', 250)}
+      ${shopItem('smg', 'shop.smg', 'shop.smg.desc', 1400)}
+      ${shopItem('ammo', 'shop.ammo', 'shop.ammo.desc', 300)}
+      ${shopItem('bribe', 'shop.bribe', 'shop.bribe.desc', 400)}
+    </div>
+    <footer class="modal-foot"><button data-nav class="btn" data-action="close"><span data-i18n="shop.close"></span></button></footer>
   </div>
 </section>
 
@@ -501,12 +495,12 @@ export class Ui {
     <h2 class="modal-title" data-i18n="pause.title"></h2>
     <nav class="menu">
       <button data-nav class="btn btn-primary" data-action="resume"><span data-i18n="menu.continue"></span></button>
-      <button data-nav class="btn" data-action="restart"><span data-i18n="menu.restart"></span></button>
+      <button data-nav class="btn" data-action="controls"><span data-i18n="menu.controls"></span></button>
       <button data-nav class="btn" data-action="settings"><span data-i18n="menu.settings"></span></button>
       <button data-nav class="btn" data-action="quit"><span data-i18n="menu.quit"></span></button>
     </nav>
+    <footer class="modal-foot"><div class="prompts"></div></footer>
   </div>
-  <footer class="bottom-bar"><div class="prompts"></div></footer>
 </section>
 
 <section class="screen screen-settings screen-modal" data-screen="settings">
@@ -527,49 +521,54 @@ export class Ui {
           <button data-nav data-value="low" data-i18n="settings.quality.low"></button><button data-nav data-value="medium" data-i18n="settings.quality.medium"></button><button data-nav data-value="high" data-i18n="settings.quality.high"></button>
         </div></div>
         ${toggle('reducedMotion', 'settings.reducedMotion')}
-        <div class="row"><span data-i18n="settings.language"></span><div class="seg" data-setting="locale">
-          <button data-nav data-value="en" lang="en">English</button><button data-nav data-value="zh-CN" lang="zh-CN">简体中文</button>
-        </div></div>
       </fieldset>
     </div>
-    <nav class="menu menu-row"><button data-nav class="btn" data-action="back"><span data-i18n="menu.back"></span></button></nav>
+    <footer class="modal-foot">
+      <button data-nav class="btn" data-action="back"><span data-i18n="menu.back"></span></button>
+      <button data-nav class="btn btn-danger" data-action="reset"><span data-i18n="menu.reset"></span></button>
+    </footer>
   </div>
-  <footer class="bottom-bar"><div class="prompts"></div></footer>
 </section>
 
-<section class="screen screen-leaderboard screen-modal" data-screen="leaderboard">
-  <div class="modal">
-    <h2 class="modal-title" data-i18n="leaderboard.title"></h2>
-    <div class="board-head"><b>#</b><span></span><span data-i18n="leaderboard.time"></span><em data-i18n="leaderboard.score"></em></div>
-    <ol class="board"></ol>
-    <nav class="menu menu-row"><button data-nav class="btn" data-action="back"><span data-i18n="menu.back"></span></button></nav>
-  </div>
-  <footer class="bottom-bar"><div class="prompts"></div></footer>
-</section>
-
-<section class="screen screen-results screen-modal" data-screen="results">
-  <div class="modal modal-results">
-    <div class="results-stars">${`<span class="star">${ICON.star}</span>`.repeat(3)}</div>
-    <h2 class="results-title modal-title"></h2>
-    <div class="results-best" data-i18n="results.newBest"></div>
-    <dl class="results-table">
-      <div><dt data-i18n="results.cores"></dt><dd class="r-cores"></dd><dd class="r-core-score"></dd></div>
-      <div><dt data-i18n="results.time"></dt><dd class="r-time"></dd><dd></dd></div>
-      <div class="r-bonus"><dt data-i18n="results.timeBonus"></dt><dd></dd><dd class="r-time-bonus"></dd></div>
-      <div class="r-bonus"><dt data-i18n="results.lifeBonus"></dt><dd></dd><dd class="r-life-bonus"></dd></div>
-      <div class="r-total-row"><dt data-i18n="results.total"></dt><dd></dd><dd class="r-total"></dd></div>
+<section class="screen screen-controls screen-modal" data-screen="controls">
+  <div class="modal modal-wide">
+    <h2 class="modal-title" data-i18n="controls.title"></h2>
+    <dl class="controls-list">
+      <div><dt data-i18n="controls.move"></dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
+      <div><dt data-i18n="controls.look"></dt><dd>Mouse</dd></div>
+      <div><dt data-i18n="controls.fire"></dt><dd><kbd>Clique esq.</kbd></dd></div>
+      <div><dt data-i18n="controls.aim"></dt><dd><kbd>Clique dir.</kbd></dd></div>
+      <div><dt data-i18n="controls.enter"></dt><dd><kbd>F</kbd></dd></div>
+      <div><dt data-i18n="controls.sprint"></dt><dd><kbd>Shift</kbd></dd></div>
+      <div><dt data-i18n="controls.phone"></dt><dd><kbd>M</kbd></dd></div>
+      <div><dt data-i18n="controls.pause"></dt><dd><kbd>Esc</kbd></dd></div>
     </dl>
-    <div class="results-save">
-      <input data-nav class="results-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" data-i18n-placeholder="results.name">
-      <button data-nav class="btn btn-small" data-action="save-score"><span data-i18n="results.save"></span></button>
-      <span class="results-saved" data-i18n="results.saved"></span>
-      <span class="results-rank"></span>
-    </div>
-    <nav class="menu menu-row">
-      <button data-nav class="btn btn-primary" data-action="restart"><span data-i18n="results.retry"></span></button>
-      <button data-nav class="btn" data-action="quit"><span data-i18n="results.title"></span></button>
-    </nav>
+    <p class="controls-touch" data-i18n="controls.touch"></p>
+    <footer class="modal-foot"><button data-nav class="btn" data-action="back"><span data-i18n="menu.back"></span></button></footer>
   </div>
+</section>
+
+<section class="screen screen-result screen-modal" data-screen="result">
+  <div class="modal modal-result">
+    <span class="result-kicker">Trampo</span>
+    <h2 class="result-title modal-title"></h2>
+    <p class="result-detail"></p>
+    <b class="result-reward"></b>
+    <nav class="menu menu-row"><button data-nav class="btn btn-primary" data-action="close"><span data-i18n="result.continue"></span></button></nav>
+  </div>
+</section>
+
+<section class="screen screen-wasted" data-screen="wasted">
+  <div class="wasted-box"><h2 class="wasted-title"></h2><p class="wasted-text"></p></div>
 </section>`
   }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
+}
+
+function formatClock(seconds: number): string {
+  const whole = Math.max(0, Math.ceil(seconds))
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }

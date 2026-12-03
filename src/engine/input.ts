@@ -4,22 +4,29 @@
  *
  * Call `endFrame()` once per rendered frame after gameplay consumed edge-triggered presses.
  */
-export type Action = 'jump' | 'sprint' | 'dash' | 'pause' | 'confirm' | 'back' | 'interact'
+export type Action = 'jump' | 'sprint' | 'enter' | 'pause' | 'confirm' | 'back' | 'fire' | 'aim' | 'phone' | 'weapon1' | 'weapon2'
 export type InputMethod = 'keyboard' | 'gamepad' | 'touch'
 
 const KEY_BINDINGS: Record<Action, string[]> = {
   jump: ['Space'],
   sprint: ['ShiftLeft', 'ShiftRight'],
-  dash: ['KeyF', 'KeyJ'],
+  enter: ['KeyF', 'KeyE'],
   pause: ['Escape', 'KeyP'],
   confirm: ['Enter', 'NumpadEnter'],
   // Menus handle Escape/Backspace themselves via DOM keydown; `back` is the gamepad B button.
   back: [],
-  interact: ['KeyE'],
+  fire: [],
+  aim: [],
+  phone: ['KeyM', 'Tab'],
+  weapon1: ['Digit1'],
+  weapon2: ['Digit2'],
 }
 const MOVE_KEYS = { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'] }
-// Standard gamepad mapping: A=0, B=1, X=2, Y=3, LB=4, RB=5, RT=7, Start=9, L3=10.
-const PAD_BINDINGS: Record<Action, number[]> = { jump: [0], sprint: [4, 10], dash: [2, 5, 7], pause: [9], confirm: [0], back: [1], interact: [3] }
+// Standard gamepad mapping: A=0, B=1, X=2, Y=3, LB=4, RB=5, LT=6, RT=7, Start=9, L3=10.
+const PAD_BINDINGS: Record<Action, number[]> = {
+  jump: [0], sprint: [4, 10], enter: [3], pause: [9], confirm: [0], back: [1],
+  fire: [7, 5], aim: [6], phone: [8], weapon1: [2], weapon2: [12],
+}
 
 export class Input {
   /** Movement intent in [-1, 1]: x = strafe right, y = forward. */
@@ -32,6 +39,7 @@ export class Input {
   invertY = false
 
   private keys = new Set<string>()
+  private mouse = new Set<number>()
   private held_ = new Set<Action>()
   private pressed_ = new Set<Action>()
   private touchMove = { x: 0, y: 0 }
@@ -53,19 +61,26 @@ export class Input {
       for (const [action, codes] of Object.entries(KEY_BINDINGS) as [Action, string[]][]) {
         if (codes.includes(e.code)) this.pressed_.add(action)
       }
-      // Keep the page from scrolling, but never block typing in text fields (leaderboard name).
       const typing = (e.target as HTMLElement | null)?.matches?.('input, textarea')
-      if (!typing && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault()
+      if (!typing && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab')) e.preventDefault()
     })
     on(window, 'keyup', e => this.keys.delete(e.code))
-    on(window, 'blur', () => this.keys.clear())
+    on(window, 'blur', () => {
+      this.keys.clear()
+      this.mouse.clear()
+    })
     on(window, 'gamepaddisconnected', e => {
       if (e.gamepad.index === this.padIndex) this.resetPad()
     })
     on(window, 'mousedown', e => {
-      // Left click dashes while the mouse is captured for camera look.
-      if (document.pointerLockElement === canvas && e.button === 0) this.pressed_.add('dash')
+      if (document.pointerLockElement !== canvas) return
+      this.method = 'keyboard'
+      this.mouse.add(e.button)
+      if (e.button === 0) this.pressed_.add('fire')
+      if (e.button === 2) this.pressed_.add('aim')
     })
+    on(window, 'mouseup', e => this.mouse.delete(e.button))
+    on(window, 'contextmenu', e => e.preventDefault())
     on(window, 'mousemove', e => {
       if (document.pointerLockElement !== canvas) return
       this.look.x += e.movementX * 0.0022
@@ -119,6 +134,8 @@ export class Input {
     for (const [action, codes] of Object.entries(KEY_BINDINGS) as [Action, string[]][]) {
       if (k(codes)) this.held_.add(action)
     }
+    if (this.mouse.has(0)) this.held_.add('fire')
+    if (this.mouse.has(2)) this.held_.add('aim')
     for (const action of this.touchButtons) this.held_.add(action)
     if (this.touchMove.x !== 0 || this.touchMove.y !== 0) {
       x = this.touchMove.x
