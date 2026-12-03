@@ -33,6 +33,7 @@ export class Player {
   recoil = 0
   private readonly controller: RAPIER.KinematicCharacterController
   private readonly shadow: THREE.Mesh
+  private readonly importedModel?: THREE.Object3D
   private readonly limbs: { legL: THREE.Group; legR: THREE.Group; armL: THREE.Group; armR: THREE.Group; torso: THREE.Group; head: THREE.Group }
   private coyote = 0
   private jumpBuffer = 0
@@ -42,7 +43,7 @@ export class Player {
   private sinceHurt = 99
   private invulnerable = 0
 
-  constructor(private readonly physics: Physics, spawn: THREE.Vector3) {
+  constructor(private readonly physics: Physics, spawn: THREE.Vector3, imported?: THREE.Object3D) {
     const world = physics.world
     this.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, spawn.y, spawn.z))
     this.collider = world.createCollider(RAPIER.ColliderDesc.capsule(P.halfHeight, P.radius).setFriction(0), this.body)
@@ -57,6 +58,24 @@ export class Player {
     this.limbs = buildBody(this.model)
     this.model.position.y = -(P.halfHeight + P.radius)
     this.root.add(this.model)
+    if (imported) {
+      const bounds = new THREE.Box3().setFromObject(imported)
+      const size = bounds.getSize(new THREE.Vector3())
+      const height = Math.max(0.01, size.y)
+      const scale = (P.halfHeight + P.radius) * 2 / height
+      imported.scale.setScalar(scale)
+      imported.position.y = -(P.halfHeight + P.radius) - bounds.min.y * scale
+      imported.traverse(object => {
+        if (object instanceof THREE.Mesh) {
+          object.castShadow = true
+          object.receiveShadow = true
+        }
+      })
+      this.importedModel = imported
+      this.importedModel.rotation.y = this.facing
+      this.root.add(this.importedModel)
+      this.model.visible = false
+    }
     physics.bind(this.body, this.root)
 
     this.shadow = new THREE.Mesh(
@@ -183,6 +202,10 @@ export class Player {
   animate(frameSeconds: number, time: number, moving: boolean): void {
     const speed = Math.hypot(this.velocity.x, this.velocity.z)
     this.model.rotation.y = this.facing
+    if (this.importedModel) {
+      this.importedModel.rotation.y = this.facing
+      this.importedModel.visible = this.invulnerable <= 0 || Math.floor(time * 20) % 2 === 0
+    }
     this.aimBlend = THREE.MathUtils.damp(this.aimBlend, moving && speed > 3 ? 0.25 : this.aimBlend > 0.5 ? 0.25 : 0, 10, frameSeconds)
     this.recoil = Math.max(0, this.recoil - frameSeconds * 6)
 
@@ -220,7 +243,9 @@ export class Player {
       armL.rotation.y = 0
     }
     this.model.position.y = -(P.halfHeight + P.radius) + (this.grounded ? 0 : 0.02)
-    this.model.visible = this.invulnerable <= 0 || Math.floor(time * 20) % 2 === 0
+    const visible = this.invulnerable <= 0 || Math.floor(time * 20) % 2 === 0
+    this.model.visible = !this.importedModel && visible
+    if (this.importedModel) this.importedModel.visible = visible
     void moving
   }
 }

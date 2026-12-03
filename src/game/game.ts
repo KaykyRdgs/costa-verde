@@ -54,6 +54,8 @@ export type GameHooks = {
   save(data: SaveGame): void
 }
 
+export type GameAssets = { player?: THREE.Object3D }
+
 const HIDEOUT = new THREE.Vector3(-8, 1.1, 52)
 
 /**
@@ -98,12 +100,13 @@ export class Game {
     private readonly audio: Audio,
     private readonly hooks: GameHooks,
     saved: SaveGame,
+    assets: GameAssets = {},
   ) {
     this.progress = { money: saved.money, missions: saved.missions, smgOwned: saved.smgOwned, ammo: saved.ammo }
     this.physics = new Physics(-24)
     this.world = new World(this.physics, renderer.shadowMapSize)
     this.city = this.world.city
-    this.player = new Player(this.physics, this.city.spawn)
+    this.player = new Player(this.physics, this.city.spawn, assets.player)
     this.cam = new FollowCamera(this.physics)
     this.cam.setExclude(this.player.collider)
     this.traffic = new Traffic(this.physics, this.city)

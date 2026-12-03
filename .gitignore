@@ -2,3 +2,10 @@ node_modules/
 dist/
 shots/
 /.manus-webdev/preview-identity.json
+# Assets restored from assets.lock.json
+/assets/models/gta7-player-q-basechars-superhero-male-fullbody.glb
+/assets/models/gta7-police.glb
+/assets/models/gta7-sedan-sports.glb
+/assets/previews/gta7-player.png
+/assets/previews/gta7-police.png
+/assets/previews/gta7-sedan.png

@@ -1,5 +1,6 @@
 import './styles/main.css'
 import { Audio } from './engine/audio'
+import { Assets } from './engine/assets'
 import { I18n } from './engine/i18n'
 import { Input } from './engine/input'
 import { GameLoop } from './engine/loop'
@@ -14,6 +15,7 @@ async function boot(): Promise<void> {
   const i18n = new I18n()
   const input = new Input(canvas)
   const audio = new Audio()
+  const assets = new Assets()
   const ui = new Ui(i18n, save, audio, input, {
     play: () => startGame(),
     resume: () => resumeGame(),
@@ -91,6 +93,10 @@ async function boot(): Promise<void> {
   if (save.data.quality === 'high' && matchMedia('(pointer: coarse)').matches) applySettings({ quality: suggestQuality() })
 
   const renderer = new Renderer(canvas, save.data.quality)
+  const playerAsset = await assets.gltf(new URL('../assets/models/gta7-player-q-basechars-superhero-male-fullbody.glb', import.meta.url).href).then(gltf => gltf.scene).catch(error => {
+    console.warn('GTA-7: personagem GLB indisponível; usando modelo procedural.', error)
+    return undefined
+  })
   game = new Game(renderer, input, audio, {
     toast: (text, kind) => ui.toast(text, kind),
     prompt: text => ui.prompt(text),
@@ -99,7 +105,7 @@ async function boot(): Promise<void> {
     result: (kind, title, detail, reward) => ui.showResult(kind, title, detail, reward),
     wasted: () => ui.showWasted(game!.hud().wanted > 0 ? 'busted' : 'wasted'),
     save: data => save.update(data),
-  }, { money: save.data.money, missions: save.data.missions, smgOwned: save.data.smgOwned, ammo: save.data.ammo })
+  }, { money: save.data.money, missions: save.data.missions, smgOwned: save.data.smgOwned, ammo: save.data.ammo }, { player: playerAsset })
   game.reducedMotion = save.data.reducedMotion
   ui.initMinimap({ roads: game.mapData().roads, blocks: game.mapData().blocks, beach: game.mapData().beach, morro: game.mapData().morro, landmarks: game.landmarks(), bounds: game.mapData().bounds })
 

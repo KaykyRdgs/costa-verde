@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/check-size.mjs",
-    "preview": "vite preview --port 4173 --strictPort",
+    "dev": "node scripts/manus-game-assets/restore.mjs && vite --config scripts/manus-game-assets/vite.config.mjs",
+    "build": "node scripts/manus-game-assets/restore.mjs && tsc --noEmit && vite build && node scripts/check-size.mjs",
+    "preview": "vite preview --config scripts/manus-game-assets/vite.config.mjs --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/loop.test.ts tests/ui-input.test.ts",
     "smoke": "node scripts/smoke.mjs"

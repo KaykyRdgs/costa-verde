@@ -1,6 +1,58 @@
 {
   "version": 2,
-  "groups": {},
+  "groups": {
+    "models": {
+      "name": "Models",
+      "order": 10
+    },
+    "previews": {
+      "name": "Previews",
+      "order": 20
+    }
+  },
   "bundles": {},
-  "assets": {}
+  "assets": {
+    "assets/models/gta7-player-q-basechars-superhero-male-fullbody.glb": {
+      "path": "/manus-storage/public/game/sha256/aa9778203032987784fc41614124319b57724b3b0e456e6ba8537c7adcab9530.glb",
+      "sha256": "sha256:aa9778203032987784fc41614124319b57724b3b0e456e6ba8537c7adcab9530",
+      "size": 1679848,
+      "assetType": "model",
+      "groupId": "models"
+    },
+    "assets/models/gta7-police.glb": {
+      "path": "/manus-storage/public/game/sha256/268c339a5d62040bcf35f215a1d6f2581187059670aec2123607f3553d96b1a9.glb",
+      "sha256": "sha256:268c339a5d62040bcf35f215a1d6f2581187059670aec2123607f3553d96b1a9",
+      "size": 192912,
+      "assetType": "model",
+      "groupId": "models"
+    },
+    "assets/models/gta7-sedan-sports.glb": {
+      "path": "/manus-storage/public/game/sha256/99b6ad4ef554c978056932a1e65bd812e3594cc6d9d719e5ae4a601514e8155f.glb",
+      "sha256": "sha256:99b6ad4ef554c978056932a1e65bd812e3594cc6d9d719e5ae4a601514e8155f",
+      "size": 181932,
+      "assetType": "model",
+      "groupId": "models"
+    },
+    "assets/previews/gta7-player.png": {
+      "path": "/manus-storage/public/game/sha256/c6d59b988fd188daa9a2716e546d077a877f38595a76f2e7d5edd1820a03ce2c.png",
+      "sha256": "sha256:c6d59b988fd188daa9a2716e546d077a877f38595a76f2e7d5edd1820a03ce2c",
+      "size": 75303,
+      "assetType": "image",
+      "groupId": "previews"
+    },
+    "assets/previews/gta7-police.png": {
+      "path": "/manus-storage/public/game/sha256/cb559c81a164dd049d1c102c109b364f41a11827cc70800763cf0493ba50d165.png",
+      "sha256": "sha256:cb559c81a164dd049d1c102c109b364f41a11827cc70800763cf0493ba50d165",
+      "size": 18479,
+      "assetType": "image",
+      "groupId": "previews"
+    },
+    "assets/previews/gta7-sedan.png": {
+      "path": "/manus-storage/public/game/sha256/42d24addf77e8adbd0e4a4ddfd7dc1d5914f54b8922996cd9565aa3326470062.png",
+      "sha256": "sha256:42d24addf77e8adbd0e4a4ddfd7dc1d5914f54b8922996cd9565aa3326470062",
+      "size": 17721,
+      "assetType": "image",
+      "groupId": "previews"
+    }
+  }
 }

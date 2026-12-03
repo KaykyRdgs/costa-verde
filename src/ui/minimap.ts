@@ -19,8 +19,9 @@ export class Minimap {
   private dpr = 1
   private viewX = 0
   private viewZ = 0
-  private viewWidth = 112
-  private viewHeight = 70
+  // Overview scale: the complete playable island fits in the panel, like a navigation map.
+  private viewWidth = 360
+  private viewHeight = 300
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly data: MinimapData) {
     this.ctx = canvas.getContext('2d')!
@@ -66,11 +67,9 @@ export class Minimap {
     const c = this.ctx
     const w = this.width
     const h = this.height
-    const centerX = w / 2
-    const centerY = h / 2
     const p = state.player
-    this.viewX = p.x
-    this.viewZ = p.z
+    this.viewX = (this.data.bounds.x0 + this.data.bounds.x1) / 2
+    this.viewZ = (this.data.bounds.z0 + this.data.bounds.z1) / 2
     c.clearRect(0, 0, w, h)
 
     c.save()
@@ -93,7 +92,7 @@ export class Minimap {
       }
     }
 
-    rect(sea, '#124457')
+    rect(sea, '#164c5e')
     c.strokeStyle = 'rgba(103, 224, 235, .25)'
     c.lineWidth = 1
     for (let z = this.data.beach.z1 + 3; z < this.data.bounds.z1; z += 6) {
@@ -102,10 +101,15 @@ export class Minimap {
       c.lineTo(this.px(sea.x1), this.pz(z))
       c.stroke()
     }
-    rect(this.data.beach, '#8d8d73')
-    rect(this.data.morro, '#3d4549', '#667075')
-    for (const block of this.data.blocks) rect(block, '#3c474d', 'rgba(218, 210, 176, .2)')
-    for (const road of this.data.roads) rect(road, '#59636a', 'rgba(212, 216, 199, .28)')
+    rect(this.data.beach, '#b3a77b', '#d4c691')
+    rect(this.data.morro, '#4b5655', '#7d8880')
+    // City blocks are drawn first as neighbourhood parcels, then roads over them.
+    for (const block of this.data.blocks) {
+      rect(block, '#59645f', 'rgba(227, 224, 192, .34)')
+      const inset = 5
+      rect({ x0: block.x0 + inset, z0: block.z0 + inset, x1: block.x1 - inset, z1: block.z1 - inset }, '#66716b', 'rgba(24, 36, 38, .32)')
+    }
+    for (const road of this.data.roads) rect(road, '#77807c', 'rgba(233, 230, 205, .5)')
 
     // Lane-center detail gives the map the layered navigation look of the reference.
     c.strokeStyle = 'rgba(238, 235, 211, .35)'
@@ -127,6 +131,24 @@ export class Minimap {
       c.stroke()
     }
     c.setLineDash([])
+
+    // A few named streets and neighbourhoods make the overview legible as a city map.
+    c.fillStyle = 'rgba(245, 241, 215, .62)'
+    c.font = '600 9px ManusCC0, sans-serif'
+    c.textAlign = 'center'
+    c.fillText('CENTRO', this.px(0), this.pz(-8))
+    c.fillText('MORRO', this.px(-92), this.pz(-156))
+    c.fillText('PRAIA', this.px(88), this.pz(72))
+    c.save()
+    c.translate(this.px(-120), this.pz(-36))
+    c.rotate(-Math.PI / 2)
+    c.fillText('AV. CENTRAL', 0, 0)
+    c.restore()
+    c.save()
+    c.translate(this.px(40), this.pz(-84))
+    c.rotate(-Math.PI / 2)
+    c.fillText('AV. LITORÂNEA', 0, 0)
+    c.restore()
 
     if (state.target) {
       const x0 = this.px(p.x)
@@ -186,9 +208,9 @@ export class Minimap {
       c.fillText(label, 21, 28)
     }
 
-    // Player marker stays centered and points in the current facing direction.
+    // The overview map shows the player at their actual city position.
     c.save()
-    c.translate(centerX, centerY)
+    c.translate(this.px(p.x), this.pz(p.z))
     c.rotate(-p.heading)
     c.shadowColor = 'rgba(0, 0, 0, .75)'
     c.shadowBlur = 5
