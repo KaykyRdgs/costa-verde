@@ -12,8 +12,8 @@ export class World {
   readonly sun: THREE.DirectionalLight
 
   constructor(physics: Physics, shadowSize: number) {
-    this.scene.fog = new THREE.Fog('#c25a7a', 70, 360)
-    this.scene.background = new THREE.Color('#c25a7a')
+    this.scene.fog = new THREE.Fog('#9aadb8', 92, 420)
+    this.scene.background = new THREE.Color('#8ea7b5')
     this.city = new City(physics, shadowSize)
     this.scene.add(this.city.group)
     this.sun = this.city.sun

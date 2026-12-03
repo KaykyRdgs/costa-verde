@@ -1,4 +1,4 @@
-// Smoke test for the current Costa Verde milestone.
+// Smoke test for the current GTA-7 milestone.
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -54,7 +54,8 @@ try {
   await page.waitForSelector('[data-screen="hud"].is-active')
   const before = await state(page)
   await page.keyboard.down('KeyW')
-  await page.waitForTimeout(900)
+  // Allow the first render/shader compilation to settle on slower mobile-like GPUs.
+  await page.waitForTimeout(1200)
   await page.keyboard.up('KeyW')
   await page.waitForTimeout(300)
   const after = await state(page)

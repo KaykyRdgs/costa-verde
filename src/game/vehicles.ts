@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { RAPIER, type Physics } from '../engine/physics'
 import { CONFIG } from './config'
 
@@ -16,8 +17,8 @@ const C = CONFIG.car
 
 export function buildCarModel(kind: CarKind, color: string): CarModel {
   const group = new THREE.Group()
-  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.35 })
-  const glass = new THREE.MeshStandardMaterial({ color: '#1b2330', roughness: 0.15, metalness: 0.6 })
+  const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.24, metalness: 0.62, clearcoat: 0.72, clearcoatRoughness: 0.16 })
+  const glass = new THREE.MeshPhysicalMaterial({ color: '#172735', roughness: 0.08, metalness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.08, transmission: 0.18, transparent: true, opacity: 0.92 })
   const rubber = new THREE.MeshStandardMaterial({ color: '#15121a', roughness: 0.9 })
   const chrome = new THREE.MeshStandardMaterial({ color: '#c9c9d1', roughness: 0.25, metalness: 0.8 })
   const brake = new THREE.MeshStandardMaterial({ color: '#5a1018', emissive: '#ff2030', emissiveIntensity: 0.6 })
@@ -31,11 +32,11 @@ export function buildCarModel(kind: CarKind, color: string): CarModel {
     police: { w: 1.85, h: 0.82, l: 4.7, cabin: 2.1, cabinH: 0.62, cabinZ: 0.1, clearance: 0.32 },
   }[kind]
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h, spec.l), paint)
+  const body = new THREE.Mesh(new RoundedBoxGeometry(spec.w, spec.h, spec.l, 3, 0.12), paint)
   body.position.y = spec.clearance + spec.h / 2
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.88, spec.cabinH, spec.cabin), glass)
+  const cabin = new THREE.Mesh(new RoundedBoxGeometry(spec.w * 0.88, spec.cabinH, spec.cabin, 3, 0.1), glass)
   cabin.position.set(0, spec.clearance + spec.h + spec.cabinH / 2 - 0.02, spec.cabinZ)
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.96, 0.12, spec.l * 0.24), paint)
+  const hood = new THREE.Mesh(new RoundedBoxGeometry(spec.w * 0.96, 0.12, spec.l * 0.24, 2, 0.05), paint)
   hood.position.set(0, spec.clearance + spec.h + 0.03, -spec.l * 0.36)
   const skirt = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 1.02, 0.18, spec.l * 0.9), new THREE.MeshStandardMaterial({ color: '#1f1b26', roughness: 0.8 }))
   skirt.position.y = spec.clearance - 0.05

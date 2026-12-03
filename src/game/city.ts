@@ -132,10 +132,10 @@ function skyDome(): THREE.Mesh {
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      top: { value: new THREE.Color('#1b0b3a') },
-      mid: { value: new THREE.Color('#a8327d') },
-      horizon: { value: new THREE.Color('#ff9a5c') },
-      bottom: { value: new THREE.Color('#3a1a4a') },
+      top: { value: new THREE.Color('#1d3857') },
+      mid: { value: new THREE.Color('#6e9eb2') },
+      horizon: { value: new THREE.Color('#d8c8b0') },
+      bottom: { value: new THREE.Color('#8c8f8a') },
     },
     vertexShader: /* glsl */ `
       varying vec3 vPos;
@@ -216,8 +216,8 @@ export class City {
     this.buildParking()
     this.buildLanes()
     this.buildBounds()
-    this.group.add(new THREE.HemisphereLight('#ffb07a', '#2b1a3a', 1.1))
-    this.group.add(new THREE.AmbientLight('#5a4a7a', 0.35))
+    this.group.add(new THREE.HemisphereLight('#d8e7ee', '#40504d', 1.35))
+    this.group.add(new THREE.AmbientLight('#b5c7c8', 0.28))
   }
 
   /** Road width under a point, used for off-road drag and minimap colouring. */
@@ -233,7 +233,7 @@ export class City {
   private buildGround(): void {
     const base = new THREE.Mesh(
       new THREE.PlaneGeometry(340, 340),
-      new THREE.MeshStandardMaterial({ color: '#2a2433', roughness: 0.95 }),
+      new THREE.MeshStandardMaterial({ color: '#66715f', roughness: 0.98, metalness: 0.02 }),
     )
     base.rotation.x = -Math.PI / 2
     base.position.set(0, -0.02, -50)
@@ -243,7 +243,7 @@ export class City {
     // thin collider. Without it the kinematic player falls through at spawn.
     this.physics.addStaticBox(new THREE.Vector3(0, -0.25, -50), new THREE.Vector3(340, 0.5, 340))
 
-    const asphalt = new THREE.MeshStandardMaterial({ color: '#33303c', roughness: 0.92 })
+    const asphalt = new THREE.MeshStandardMaterial({ color: '#353b3d', roughness: 0.78, metalness: 0.06 })
     for (const r of this.roads) {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(r.x1 - r.x0, r.z1 - r.z0), asphalt)
       mesh.rotation.x = -Math.PI / 2
@@ -298,7 +298,7 @@ export class City {
   private buildBeach(): void {
     const sand = new THREE.Mesh(
       new THREE.PlaneGeometry(320, CITY.seaStart - CITY.beachStart + 4),
-      new THREE.MeshStandardMaterial({ map: sandTexture(), roughness: 1 }),
+      new THREE.MeshStandardMaterial({ map: sandTexture(), color: '#d9c294', roughness: 0.96, metalness: 0 }),
     )
     sand.rotation.x = -Math.PI / 2
     sand.position.set(0, 0.03, (CITY.beachStart + CITY.seaStart) / 2)
@@ -316,7 +316,7 @@ export class City {
 
     const sea = new THREE.Mesh(
       new THREE.PlaneGeometry(900, 700, 1, 1),
-      new THREE.MeshStandardMaterial({ map: seaTexture(), color: '#7fd6d0', roughness: 0.35, metalness: 0.15 }),
+      new THREE.MeshPhysicalMaterial({ map: seaTexture(), color: '#4c9eaa', roughness: 0.2, metalness: 0.08, clearcoat: 0.65, clearcoatRoughness: 0.12, transmission: 0.08 }),
     )
     sea.rotation.x = -Math.PI / 2
     sea.position.set(0, -0.4, CITY.seaStart + 349)
@@ -431,8 +431,8 @@ export class City {
   }
 
   private buildCityBlocks(): void {
-    const walkMat = new THREE.MeshStandardMaterial({ color: '#d8cdb8', roughness: 0.9 })
-    const curbMat = new THREE.MeshStandardMaterial({ color: '#b8ad99', roughness: 0.9 })
+    const walkMat = new THREE.MeshStandardMaterial({ color: '#b8b7ac', roughness: 0.86, metalness: 0.02 })
+    const curbMat = new THREE.MeshStandardMaterial({ color: '#8f9692', roughness: 0.92 })
     for (const b of this.blocks) {
       const ring: Rect[] = [
         { x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z0 + 5 },
@@ -550,7 +550,7 @@ export class City {
     for (const [color, geos] of buckets) {
       const merged = mergeGeometries(geos, false)
       if (!merged) continue
-      const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ color, roughness: 0.82 }))
+      const mesh = new THREE.Mesh(merged, new THREE.MeshPhysicalMaterial({ color, roughness: 0.68, metalness: 0.02, clearcoat: 0.08, clearcoatRoughness: 0.55 }))
       mesh.castShadow = true
       mesh.receiveShadow = true
       this.group.add(mesh)
