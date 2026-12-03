@@ -456,7 +456,6 @@ export class Ui {
     <button class="hud-btn hud-btn-phone" data-touch="phone" data-i18n-label="hud.phone">${ICON.phone}</button>
   </div>
   <div class="touch">
-    <div class="touch-stick"><i></i></div>
     <button class="touch-btn touch-fire" data-touch="fire"><span data-i18n="touch.fire"></span></button>
     <button class="touch-btn touch-aim" data-touch="aim"><span data-i18n="touch.aim"></span></button>
     <button class="touch-btn touch-enter" data-touch="enter"><span data-i18n="touch.enter"></span></button>

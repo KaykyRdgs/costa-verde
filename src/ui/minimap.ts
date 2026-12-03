@@ -10,12 +10,17 @@ export type MinimapData = {
   bounds: { x0: number; x1: number; z0: number; z1: number }
 }
 
-/** Mapa tático circular do Costa Verde, desenhado a partir da planta real da cidade. */
+/** Navegação detalhada do GTA-7: janela arredondada, rota magenta e posição central. */
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D
-  private size = 168
+  private width = 300
+  private height = 184
   private frame = 0
   private dpr = 1
+  private viewX = 0
+  private viewZ = 0
+  private viewWidth = 112
+  private viewHeight = 70
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly data: MinimapData) {
     this.ctx = canvas.getContext('2d')!
@@ -24,22 +29,21 @@ export class Minimap {
   }
 
   private resize(): void {
-    const cssSize = Math.max(120, Math.round(this.canvas.getBoundingClientRect().width || this.canvas.clientWidth || 168))
-    this.size = cssSize
+    const box = this.canvas.getBoundingClientRect()
+    this.width = Math.max(180, Math.round(box.width || this.canvas.clientWidth || 300))
+    this.height = Math.max(112, Math.round(box.height || this.canvas.clientHeight || 184))
     this.dpr = Math.min(2, window.devicePixelRatio || 1)
-    this.canvas.width = Math.round(cssSize * this.dpr)
-    this.canvas.height = Math.round(cssSize * this.dpr)
+    this.canvas.width = Math.round(this.width * this.dpr)
+    this.canvas.height = Math.round(this.height * this.dpr)
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
   }
 
   private px(x: number): number {
-    const b = this.data.bounds
-    return ((x - b.x0) / (b.x1 - b.x0)) * this.size
+    return ((x - this.viewX) / this.viewWidth + 0.5) * this.width
   }
 
   private pz(z: number): number {
-    const b = this.data.bounds
-    return ((z - b.z0) / (b.z1 - b.z0)) * this.size
+    return ((z - this.viewZ) / this.viewHeight + 0.5) * this.height
   }
 
   private dot(x: number, z: number, color: string, radius = 2.5): void {
@@ -50,64 +54,70 @@ export class Minimap {
     c.fill()
   }
 
+  private roundedClip(): void {
+    const c = this.ctx
+    c.beginPath()
+    c.roundRect(1, 1, this.width - 2, this.height - 2, 18)
+    c.clip()
+  }
+
   draw(state: MapState): void {
     this.frame += 1
     const c = this.ctx
-    const s = this.size
-    const center = s / 2
-    c.clearRect(0, 0, s, s)
+    const w = this.width
+    const h = this.height
+    const centerX = w / 2
+    const centerY = h / 2
+    const p = state.player
+    this.viewX = p.x
+    this.viewZ = p.z
+    c.clearRect(0, 0, w, h)
 
     c.save()
-    c.beginPath()
-    c.arc(center, center, s / 2 - 2, 0, Math.PI * 2)
-    c.clip()
-    c.fillStyle = '#101923'
-    c.fillRect(0, 0, s, s)
+    this.roundedClip()
+    c.fillStyle = '#18252d'
+    c.fillRect(0, 0, w, h)
 
-    const glow = c.createRadialGradient(center, center, s * 0.1, center, center, s * 0.75)
-    glow.addColorStop(0, 'rgba(47, 72, 83, .38)')
-    glow.addColorStop(1, 'rgba(5, 10, 16, .82)')
-    c.fillStyle = glow
-    c.fillRect(0, 0, s, s)
-
+    const sea = { x0: this.data.beach.x0, z0: this.data.beach.z1, x1: this.data.beach.x1, z1: this.data.bounds.z1 }
     const rect = (r: Rect, color: string, stroke?: string): void => {
       const x = this.px(r.x0)
       const y = this.pz(r.z0)
-      const w = this.px(r.x1) - x
-      const h = this.pz(r.z1) - y
+      const rw = this.px(r.x1) - x
+      const rh = this.pz(r.z1) - y
       c.fillStyle = color
-      c.fillRect(x, y, w, h)
+      c.fillRect(x, y, rw, rh)
       if (stroke) {
         c.strokeStyle = stroke
         c.lineWidth = 0.7
-        c.strokeRect(x, y, w, h)
+        c.strokeRect(x, y, rw, rh)
       }
     }
 
-    const sea = { x0: this.data.beach.x0, z0: this.data.beach.z1, x1: this.data.beach.x1, z1: this.data.bounds.z1 }
-    rect(sea, '#123f52')
-    c.strokeStyle = 'rgba(111, 224, 235, .28)'
+    rect(sea, '#124457')
+    c.strokeStyle = 'rgba(103, 224, 235, .25)'
     c.lineWidth = 1
-    for (let z = this.data.beach.z1 + 5; z < this.data.bounds.z1; z += 7) {
+    for (let z = this.data.beach.z1 + 3; z < this.data.bounds.z1; z += 6) {
       c.beginPath()
       c.moveTo(this.px(sea.x0), this.pz(z))
       c.lineTo(this.px(sea.x1), this.pz(z))
       c.stroke()
     }
-    rect(this.data.beach, '#bd9b62')
-    rect(this.data.morro, '#3b3d42', '#55565d')
-    for (const block of this.data.blocks) rect(block, '#353b42', 'rgba(207, 184, 133, .18)')
-    for (const road of this.data.roads) rect(road, '#1d2730', 'rgba(119, 142, 145, .36)')
+    rect(this.data.beach, '#8d8d73')
+    rect(this.data.morro, '#3d4549', '#667075')
+    for (const block of this.data.blocks) rect(block, '#3c474d', 'rgba(218, 210, 176, .2)')
+    for (const road of this.data.roads) rect(road, '#59636a', 'rgba(212, 216, 199, .28)')
 
-    c.strokeStyle = 'rgba(231, 217, 173, .24)'
-    c.lineWidth = 0.65
+    // Lane-center detail gives the map the layered navigation look of the reference.
+    c.strokeStyle = 'rgba(238, 235, 211, .35)'
+    c.lineWidth = 1.1
+    c.setLineDash([7, 5])
     for (const road of this.data.roads) {
       const x0 = this.px(road.x0)
       const x1 = this.px(road.x1)
       const y0 = this.pz(road.z0)
       const y1 = this.pz(road.z1)
       c.beginPath()
-      if (x1 - x0 > y1 - y0) {
+      if (Math.abs(x1 - x0) > Math.abs(y1 - y0)) {
         c.moveTo(x0, (y0 + y1) / 2)
         c.lineTo(x1, (y0 + y1) / 2)
       } else {
@@ -116,25 +126,23 @@ export class Minimap {
       }
       c.stroke()
     }
+    c.setLineDash([])
 
-    // Navigation overlay inspired by modern driving HUDs: a glowing magenta
-    // route connects the player to the active objective.
     if (state.target) {
-      const p = state.player
       const x0 = this.px(p.x)
       const y0 = this.pz(p.z)
       const x1 = this.px(state.target.x)
       const y1 = this.pz(state.target.z)
       c.save()
       c.lineCap = 'round'
-      c.strokeStyle = 'rgba(255, 57, 154, .22)'
-      c.lineWidth = 7
+      c.strokeStyle = 'rgba(255, 47, 150, .25)'
+      c.lineWidth = 11
       c.beginPath()
       c.moveTo(x0, y0)
       c.lineTo(x1, y1)
       c.stroke()
-      c.strokeStyle = '#ff399a'
-      c.lineWidth = 2.4
+      c.strokeStyle = '#ff3d9d'
+      c.lineWidth = 4
       c.beginPath()
       c.moveTo(x0, y0)
       c.lineTo(x1, y1)
@@ -143,70 +151,76 @@ export class Minimap {
     }
 
     for (const landmark of this.data.landmarks) {
-      this.dot(landmark.x, landmark.z, `#${landmark.color.toString(16).padStart(6, '0')}`, 2.7)
+      const x = this.px(landmark.x)
+      const y = this.pz(landmark.z)
+      if (x > -8 && x < w + 8 && y > -8 && y < h + 8) this.dot(landmark.x, landmark.z, `#${landmark.color.toString(16).padStart(6, '0')}`, 3)
     }
 
     if (state.target) {
-      const pulse = 4 + Math.sin(this.frame * 0.18) * 1.35
-      this.dot(state.target.x, state.target.z, '#ffd166', 2.1)
-      c.strokeStyle = '#ffd166'
-      c.lineWidth = 1.6
+      const tx = this.px(state.target.x)
+      const ty = this.pz(state.target.z)
+      c.fillStyle = '#ffd166'
       c.beginPath()
-      c.arc(this.px(state.target.x), this.pz(state.target.z), pulse, 0, Math.PI * 2)
-      c.stroke()
+      c.arc(tx, ty, 4 + Math.sin(this.frame * .18) * 1.2, 0, Math.PI * 2)
+      c.fill()
     }
 
     for (const cop of state.cops) {
-      this.dot(cop.x, cop.z, '#ff4056', 2.5)
-      c.strokeStyle = 'rgba(255, 64, 86, .45)'
+      this.dot(cop.x, cop.z, '#ff4056', 3)
+      c.strokeStyle = 'rgba(255, 64, 86, .55)'
       c.lineWidth = 1
       c.beginPath()
-      c.arc(this.px(cop.x), this.pz(cop.z), 4.5 + Math.sin(this.frame * .16) * .7, 0, Math.PI * 2)
+      c.arc(this.px(cop.x), this.pz(cop.z), 7 + Math.sin(this.frame * .16), 0, Math.PI * 2)
       c.stroke()
     }
 
-    const p = state.player
-    c.save()
-    c.translate(this.px(p.x), this.pz(p.z))
-    c.rotate(-p.heading)
-    c.shadowColor = 'rgba(255, 255, 255, .8)'
-    c.shadowBlur = 5
-    c.fillStyle = '#fff3cf'
-    c.beginPath()
-    c.moveTo(0, -7)
-    c.lineTo(4.8, 5)
-    c.lineTo(0, 2.4)
-    c.lineTo(-4.8, 5)
-    c.closePath()
-    c.fill()
-    c.restore()
-
+    // Distance card, matching the upper-left navigation readout in the reference.
     if (state.target) {
       const distance = Math.hypot(state.target.x - p.x, state.target.z - p.z)
       const label = distance >= 1000 ? `${(distance / 1000).toFixed(1)} km` : `${Math.round(distance)} m`
-      c.fillStyle = 'rgba(7, 14, 22, .78)'
-      c.fillRect(10, 9, Math.max(42, label.length * 6.3 + 14), 18)
-      c.fillStyle = '#f5f7f8'
-      c.font = '700 11px ManusCC0, sans-serif'
+      c.fillStyle = 'rgba(10, 19, 25, .7)'
+      c.fillRect(12, 11, Math.max(54, label.length * 7 + 18), 24)
+      c.fillStyle = '#f6f4df'
+      c.font = '700 14px ManusCC0, sans-serif'
       c.textAlign = 'left'
-      c.fillText(label, 17, 22)
+      c.fillText(label, 21, 28)
     }
+
+    // Player marker stays centered and points in the current facing direction.
+    c.save()
+    c.translate(centerX, centerY)
+    c.rotate(-p.heading)
+    c.shadowColor = 'rgba(0, 0, 0, .75)'
+    c.shadowBlur = 5
+    c.fillStyle = '#05090d'
+    c.beginPath()
+    c.arc(0, 0, 11, 0, Math.PI * 2)
+    c.fill()
+    c.shadowBlur = 0
+    c.fillStyle = '#f7f4dc'
+    c.beginPath()
+    c.moveTo(0, -8)
+    c.lineTo(6, 6)
+    c.lineTo(0, 3)
+    c.lineTo(-6, 6)
+    c.closePath()
+    c.fill()
+    c.restore()
     c.restore()
 
-    const wanted = state.wanted > 0
-    c.strokeStyle = wanted ? '#ff4056' : 'rgba(244, 225, 178, .95)'
-    c.lineWidth = wanted ? 3 : 2
+    c.strokeStyle = state.wanted > 0 ? '#ff4056' : 'rgba(244, 225, 178, .95)'
+    c.lineWidth = state.wanted > 0 ? 3 : 2
     c.beginPath()
-    c.arc(center, center, s / 2 - 2.5, 0, Math.PI * 2)
+    c.roundRect(2, 2, w - 4, h - 4, 17)
     c.stroke()
-    c.strokeStyle = wanted ? 'rgba(255, 64, 86, .28)' : 'rgba(244, 225, 178, .22)'
+    c.strokeStyle = 'rgba(255, 255, 255, .16)'
     c.lineWidth = 1
     c.beginPath()
-    c.arc(center, center, s / 2 - 7, 0, Math.PI * 2)
+    c.roundRect(8, 8, w - 16, h - 16, 12)
     c.stroke()
-    c.fillStyle = '#fff3cf'
-    c.font = '700 9px ManusCC0, sans-serif'
-    c.textAlign = 'center'
-    c.fillText('N', center, 13)
+    c.fillStyle = '#f4f1d8'
+    c.font = '700 13px ManusCC0, sans-serif'
+    c.textAlign = 'left'
+    c.fillText('N', 12, h - 13)
   }
 }

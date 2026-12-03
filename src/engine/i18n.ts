@@ -4,7 +4,7 @@ import type { Locale } from './save'
 export type Dictionary = Record<string, string>
 const DICTIONARIES: Record<Locale, Dictionary> = { 'pt-BR': pt }
 
-/** Costa Verde ships in Brazilian Portuguese only; the locale is pinned and never auto-switched. */
+/** GTA-7 ships in Brazilian Portuguese only; the locale is pinned and never auto-switched. */
 export function detectLocale(): Locale {
   return 'pt-BR'
 }
