@@ -9,3 +9,7 @@ shots/
 /assets/previews/gta7-player.png
 /assets/previews/gta7-police.png
 /assets/previews/gta7-sedan.png
+# Assets restored from assets.lock.json
+/assets/models/gta7-protagonist-reference-tpose.png
+/assets/models/gta7-protagonist-rio-image-rigged.glb
+/assets/models/gta7-protagonist-rio-image.glb

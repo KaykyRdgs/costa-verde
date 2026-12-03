@@ -26,6 +26,27 @@
       "assetType": "model",
       "groupId": "models"
     },
+    "assets/models/gta7-protagonist-reference-tpose.png": {
+      "path": "/manus-storage/public/game/sha256/f1cacc8ff36209189b5f8c602f796e421a5cc5028404d24120852c01c6175ad6.png",
+      "sha256": "sha256:f1cacc8ff36209189b5f8c602f796e421a5cc5028404d24120852c01c6175ad6",
+      "size": 4421513,
+      "assetType": "image",
+      "groupId": "models"
+    },
+    "assets/models/gta7-protagonist-rio-image-rigged.glb": {
+      "path": "/manus-storage/public/game/sha256/cb7425c736ee190a5214df1276f7b1b0ecc4c2807cd311b849ae5764d91c4439.glb",
+      "sha256": "sha256:cb7425c736ee190a5214df1276f7b1b0ecc4c2807cd311b849ae5764d91c4439",
+      "size": 6207068,
+      "assetType": "model",
+      "groupId": "models"
+    },
+    "assets/models/gta7-protagonist-rio-image.glb": {
+      "path": "/manus-storage/public/game/sha256/963b93131e32596c7b7da3a8000b72c474c1c3d8fe9f89d60f84813982f58b72.glb",
+      "sha256": "sha256:963b93131e32596c7b7da3a8000b72c474c1c3d8fe9f89d60f84813982f58b72",
+      "size": 6159240,
+      "assetType": "model",
+      "groupId": "models"
+    },
     "assets/models/gta7-sedan-sports.glb": {
       "path": "/manus-storage/public/game/sha256/99b6ad4ef554c978056932a1e65bd812e3594cc6d9d719e5ae4a601514e8155f.glb",
       "sha256": "sha256:99b6ad4ef554c978056932a1e65bd812e3594cc6d9d719e5ae4a601514e8155f",

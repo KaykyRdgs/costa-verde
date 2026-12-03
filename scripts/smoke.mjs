@@ -4,7 +4,8 @@ import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright'
 
 const port = 4300 + Math.floor(Math.random() * 500)
-const url = `http://127.0.0.1:${port}/`
+const engine = process.env.SMOKE_ENGINE ?? 'three'
+const url = `http://127.0.0.1:${port}/?engine=${encodeURIComponent(engine)}`
 const out = process.env.SHOTS_DIR ?? 'shots'
 mkdirSync(out, { recursive: true })
 const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' })
@@ -31,14 +32,14 @@ async function openGame(context, errors) {
   page.on('pageerror', error => errors.push(String(error)))
   page.on('response', response => response.status() >= 400 && errors.push(`HTTP ${response.status()} ${response.url()}`))
   await page.goto(url)
-  await page.waitForSelector('[data-screen="title"].is-active', { timeout: 30_000 })
+  await page.waitForFunction(() => document.querySelector('[data-screen="title"]')?.classList.contains('is-active'), undefined, { timeout: 90_000 })
   return page
 }
 function state(page) {
   return page.evaluate(() => {
-    const { game } = window.__game
-    const p = game.player.root.position
-    return { mode: game.mode, pos: { x: p.x, y: p.y, z: p.z } }
+    const { game, babylon } = window.__game
+    const p = babylon?.player?.position ?? game.player.root.position
+    return { mode: game.mode, babylon: Boolean(babylon), pos: { x: p.x, y: p.y, z: p.z } }
   })
 }
 
@@ -49,6 +50,13 @@ try {
 
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 720 } })
   const page = await openGame(desktop, errors)
+  if (engine === 'babylon') {
+    const diagnostics = await page.evaluate(() => ({
+      babylonMode: document.body.classList.contains('babylon-mode'),
+      sceneLoader: Boolean(window.BABYLON?.SceneLoader),
+    }))
+    if (!diagnostics.babylonMode || !diagnostics.sceneLoader) throw new Error(`Babylon failed to initialize: ${JSON.stringify(diagnostics)}`)
+  }
   await page.screenshot({ path: `${out}/01-title.png` })
   await page.click('[data-action="play"]')
   await page.waitForSelector('[data-screen="hud"].is-active')
@@ -62,6 +70,7 @@ try {
   await page.screenshot({ path: `${out}/02-gameplay.png` })
   const moved = Math.hypot(after.pos.x - before.pos.x, after.pos.z - before.pos.z)
   if (after.mode !== 'playing') throw new Error(`expected playing, got ${after.mode}`)
+  if (engine === 'babylon' && !after.babylon) throw new Error('Babylon runtime was not exposed')
   if (moved < 1) throw new Error(`player barely moved (${moved.toFixed(2)} m)`)
 
   await page.keyboard.press('Escape')

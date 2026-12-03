@@ -4,12 +4,15 @@
  *
  * Call `endFrame()` once per rendered frame after gameplay consumed edge-triggered presses.
  */
-export type Action = 'jump' | 'sprint' | 'enter' | 'pause' | 'confirm' | 'back' | 'fire' | 'aim' | 'phone' | 'weapon1' | 'weapon2'
+export type Action = 'jump' | 'sprint' | 'crouch' | 'reload' | 'weaponNext' | 'enter' | 'pause' | 'confirm' | 'back' | 'fire' | 'aim' | 'phone' | 'weapon1' | 'weapon2'
 export type InputMethod = 'keyboard' | 'gamepad' | 'touch'
 
 const KEY_BINDINGS: Record<Action, string[]> = {
   jump: ['Space'],
   sprint: ['ShiftLeft', 'ShiftRight'],
+  crouch: ['ControlLeft', 'ControlRight', 'KeyC'],
+  reload: ['KeyR'],
+  weaponNext: ['KeyQ'],
   enter: ['KeyF', 'KeyE'],
   pause: ['Escape', 'KeyP'],
   confirm: ['Enter', 'NumpadEnter'],
@@ -24,7 +27,7 @@ const KEY_BINDINGS: Record<Action, string[]> = {
 const MOVE_KEYS = { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'] }
 // Standard gamepad mapping: A=0, B=1, X=2, Y=3, LB=4, RB=5, LT=6, RT=7, Start=9, L3=10.
 const PAD_BINDINGS: Record<Action, number[]> = {
-  jump: [0], sprint: [4, 10], enter: [3], pause: [9], confirm: [0], back: [1],
+  jump: [0], sprint: [4, 10], crouch: [1], reload: [2], weaponNext: [3], enter: [3], pause: [9], confirm: [0], back: [1],
   fire: [7, 5], aim: [6], phone: [8], weapon1: [2], weapon2: [12],
 }
 

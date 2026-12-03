@@ -8,6 +8,7 @@ import { SaveStore, type SaveData } from './engine/save'
 import { Game } from './game/game'
 import { TouchControls } from './ui/touch'
 import { Ui } from './ui/ui'
+import type { BabylonRuntime } from './babylon/runtime'
 
 async function boot(): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!
@@ -35,6 +36,7 @@ async function boot(): Promise<void> {
   })
 
   let game: Game | undefined
+  let babylon: BabylonRuntime | undefined
   let loop: GameLoop | undefined
   let lockLostAt = 0
 
@@ -55,6 +57,7 @@ async function boot(): Promise<void> {
     if (!game) return
     audio.unlock()
     game.start()
+    babylon?.start()
     ui.setPhone(game.missionList())
     ui.show('hud')
     loop?.resetAccumulator()
@@ -64,6 +67,7 @@ async function boot(): Promise<void> {
   const pauseGame = (): void => {
     if (game?.mode !== 'playing') return
     game.pause()
+    babylon?.pause()
     ui.show('pause')
     input.unlockPointer()
   }
@@ -71,6 +75,7 @@ async function boot(): Promise<void> {
   const resumeGame = (): void => {
     if (game?.mode !== 'paused') return
     game.resume()
+    babylon?.resume()
     ui.show('hud')
     loop?.resetAccumulator()
     input.lockPointer()
@@ -78,6 +83,7 @@ async function boot(): Promise<void> {
 
   const quitGame = (): void => {
     game?.toTitle()
+    babylon?.pause()
     ui.show('title')
     input.unlockPointer()
   }
@@ -93,6 +99,18 @@ async function boot(): Promise<void> {
   if (save.data.quality === 'high' && matchMedia('(pointer: coarse)').matches) applySettings({ quality: suggestQuality() })
 
   const renderer = new Renderer(canvas, save.data.quality)
+  const babylonMode = new URLSearchParams(location.search).get('engine') !== 'three'
+  if (babylonMode) {
+    try {
+      await loadBabylonScripts()
+      const { BabylonRuntime } = await import('./babylon/runtime')
+      const babylonCanvas = document.querySelector<HTMLCanvasElement>('#babylon-game')!
+      babylon = new BabylonRuntime(babylonCanvas, input)
+      document.body.classList.add('babylon-mode')
+    } catch (error) {
+      console.warn('GTA-7: Babylon.js indisponível; mantendo renderizador Three.js.', error)
+    }
+  }
   const playerAsset = await assets.gltf(new URL('../assets/models/gta7-player-q-basechars-superhero-male-fullbody.glb', import.meta.url).href).then(gltf => gltf.scene).catch(error => {
     console.warn('GTA-7: personagem GLB indisponível; usando modelo procedural.', error)
     return undefined
@@ -111,7 +129,10 @@ async function boot(): Promise<void> {
 
   loop = new GameLoop({
     beforeFrame: seconds => input.update(seconds),
-    step: dt => game!.step(dt),
+    step: dt => {
+      babylon?.step(dt)
+      game!.step(dt)
+    },
     render: (alpha, seconds) => {
       const g = game!
       if (input.consume('pause') && performance.now() - lockLostAt > 300) {
@@ -137,7 +158,23 @@ async function boot(): Promise<void> {
   canvas.addEventListener('click', () => { if (game?.mode === 'playing') input.lockPointer() })
   new TouchControls(document.getElementById('ui')!, input, () => game?.mode === 'playing')
   window.setTimeout(() => ui.show('title'), 250)
-  ;(window as unknown as { __game: unknown }).__game = { game, ui, input, save }
+  ;(window as unknown as { __game: unknown }).__game = { game, babylon, ui, input, save }
+}
+
+async function loadBabylonScripts(): Promise<void> {
+  if (window.BABYLON?.SceneLoader) return
+  const load = (src: string): Promise<void> => new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = src
+    script.async = true
+    script.onload = () => resolve()
+    script.onerror = () => reject(new Error(`Falha ao carregar ${src}`))
+    document.head.appendChild(script)
+  })
+  await Promise.race([
+    load('https://cdn.babylonjs.com/babylon.js').then(() => load('https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js')),
+    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Babylon.js CDN excedeu o tempo limite')), 60000)),
+  ])
 }
 
 boot().catch(err => {
