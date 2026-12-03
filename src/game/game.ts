@@ -54,7 +54,7 @@ export type GameHooks = {
   save(data: SaveGame): void
 }
 
-const HIDEOUT = new THREE.Vector3(0, 1.1, 52)
+const HIDEOUT = new THREE.Vector3(-8, 1.1, 52)
 
 /**
  * One playable session: owns the city, player, cars, police, combat and mission runner, and
@@ -105,6 +105,7 @@ export class Game {
     this.city = this.world.city
     this.player = new Player(this.physics, this.city.spawn)
     this.cam = new FollowCamera(this.physics)
+    this.cam.setExclude(this.player.collider)
     this.traffic = new Traffic(this.physics, this.city)
     this.combat = new Combat(this.physics, this.fx)
     this.police = new Police(this.physics, this.city, this.combat)
@@ -133,7 +134,7 @@ export class Game {
       this.fx.mesh,
       this.marker,
     )
-    this.cam.reset(this.city.spawn, Math.PI)
+    this.cam.reset(this.city.spawn, 0)
   }
 
   get camera(): THREE.PerspectiveCamera {
@@ -147,11 +148,12 @@ export class Game {
   start(): void {
     this.mode = 'playing'
     this.player.reset()
-    this.player.teleport(HIDEOUT, Math.PI)
+    // Face inland on mobile so the promenade kiosk is behind the camera.
+    this.player.teleport(HIDEOUT, 0)
     this.progress.money = Math.max(0, this.progress.money)
     this.input.endFrame()
     this.input.takeLook()
-    this.cam.reset(HIDEOUT, Math.PI)
+    this.cam.reset(HIDEOUT, 0)
     this.audio.startMusic()
   }
 
@@ -510,12 +512,12 @@ export class Game {
 
   private respawn(): void {
     this.player.reset()
-    this.player.teleport(HIDEOUT, Math.PI)
+    this.player.teleport(HIDEOUT, 0)
     this.player.setColliderEnabled(true)
     this.player.root.visible = true
     this.player.shadowMesh.visible = true
     this.cam.setExclude(this.player.collider)
-    this.cam.reset(HIDEOUT, Math.PI)
+    this.cam.reset(HIDEOUT, 0)
     this.bustedTimer = 0
   }
 

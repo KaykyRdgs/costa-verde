@@ -117,6 +117,31 @@ export class Minimap {
       c.stroke()
     }
 
+    // Navigation overlay inspired by modern driving HUDs: a glowing magenta
+    // route connects the player to the active objective.
+    if (state.target) {
+      const p = state.player
+      const x0 = this.px(p.x)
+      const y0 = this.pz(p.z)
+      const x1 = this.px(state.target.x)
+      const y1 = this.pz(state.target.z)
+      c.save()
+      c.lineCap = 'round'
+      c.strokeStyle = 'rgba(255, 57, 154, .22)'
+      c.lineWidth = 7
+      c.beginPath()
+      c.moveTo(x0, y0)
+      c.lineTo(x1, y1)
+      c.stroke()
+      c.strokeStyle = '#ff399a'
+      c.lineWidth = 2.4
+      c.beginPath()
+      c.moveTo(x0, y0)
+      c.lineTo(x1, y1)
+      c.stroke()
+      c.restore()
+    }
+
     for (const landmark of this.data.landmarks) {
       this.dot(landmark.x, landmark.z, `#${landmark.color.toString(16).padStart(6, '0')}`, 2.7)
     }
@@ -155,6 +180,17 @@ export class Minimap {
     c.closePath()
     c.fill()
     c.restore()
+
+    if (state.target) {
+      const distance = Math.hypot(state.target.x - p.x, state.target.z - p.z)
+      const label = distance >= 1000 ? `${(distance / 1000).toFixed(1)} km` : `${Math.round(distance)} m`
+      c.fillStyle = 'rgba(7, 14, 22, .78)'
+      c.fillRect(10, 9, Math.max(42, label.length * 6.3 + 14), 18)
+      c.fillStyle = '#f5f7f8'
+      c.font = '700 11px ManusCC0, sans-serif'
+      c.textAlign = 'left'
+      c.fillText(label, 17, 22)
+    }
     c.restore()
 
     const wanted = state.wanted > 0

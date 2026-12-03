@@ -239,6 +239,9 @@ export class City {
     base.position.set(0, -0.02, -50)
     base.receiveShadow = true
     this.group.add(base)
+    // The visual ground is a plane, so give the whole playable city a matching
+    // thin collider. Without it the kinematic player falls through at spawn.
+    this.physics.addStaticBox(new THREE.Vector3(0, -0.25, -50), new THREE.Vector3(340, 0.5, 340))
 
     const asphalt = new THREE.MeshStandardMaterial({ color: '#33303c', roughness: 0.92 })
     for (const r of this.roads) {
